@@ -12,3 +12,10 @@ test("workspace supports Markdown, PDF, images, code and non-editable binary fil
  assert.equal(fileKind("unknown.dat",10,new Uint8Array([0,1])),"binary");
  assert.equal(fileKind("app.js",8),undefined);
 });
+
+test("copy paths preserve extensions and avoid case-insensitive collisions",async()=>{
+  const {copyDestination}=await import("../src/ui/workspace-files.ts");
+  assert.equal(copyDestination("src","src/hello.py",["src/hello.py","src/HELLO COPY.py"],false),"src/hello copy 2.py");
+  assert.equal(copyDestination("","src",["src"],true),"src copy");
+  assert.equal(copyDestination("other","src/hello.py",[],false),"other/hello.py");
+});

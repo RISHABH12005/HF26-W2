@@ -25,3 +25,19 @@ export function fileColor(path:string) {
   if (/\.(css|scss|sass|kt)$/i.test(path)) return "#bc9ced";
   return "#a8c6ad";
 }
+
+export const parentPath=(path:string)=>path.split("/").slice(0,-1).join("/");
+export const joinWorkspacePath=(folder:string,name:string)=>folder?folder+"/"+name:name;
+export function copyDestination(folder:string,source:string,existing:Iterable<string>,isFolder:boolean) {
+  const name=source.split("/").pop()!;
+  const taken=new Set(Array.from(existing,p=>p.toLowerCase()));
+  let candidate=joinWorkspacePath(folder,name);
+  if(!taken.has(candidate.toLowerCase()))return candidate;
+  const dot=isFolder?-1:name.lastIndexOf(".");
+  const base=dot>0?name.slice(0,dot):name,ext=dot>0?name.slice(dot):"";
+  for(let index=1;index<1000;index++){
+    candidate=joinWorkspacePath(folder,base+(index===1?" copy":" copy "+index)+ext);
+    if(!taken.has(candidate.toLowerCase()))return candidate;
+  }
+  throw Error("Too many copies with this name.");
+}

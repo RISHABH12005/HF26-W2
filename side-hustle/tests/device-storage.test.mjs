@@ -100,3 +100,40 @@ test("workspace deletion removes only the explicitly selected file or confirmed 
   assert.deepEqual((await listWorkspace(folder)).files.map(f=>f.path),["other.txt"]);
   assert.equal(await rootFile.value.text(),"keep");
 });
+
+test("workspace copy and move preserve binary bytes, nested folders and reject collisions",async()=>{
+  const {transferWorkspaceEntry,importWorkspaceFile,readWorkspaceFile}=await import("../src/ui/device-storage.ts");
+  const folder=new Dir();
+  const original=new Uint8Array([37,80,68,70,0,2,255]);
+  await importWorkspaceFile(folder,"src/nested/doc.pdf",new Blob([original]));
+  await createFolder(folder,"src/empty");
+  await createFolder(folder,"dest");
+  await transferWorkspaceEntry(folder,"src","dest/src","folder");
+  assert.deepEqual(new Uint8Array(await (await readWorkspaceFile(folder,"dest/src/nested/doc.pdf")).arrayBuffer()),original);
+  assert.ok((await listWorkspace(folder)).folders.includes("dest/src/empty"));
+  assert.ok((await listWorkspace(folder)).folders.includes("src/empty"));
+  await assert.rejects(transferWorkspaceEntry(folder,"src","dest/src","folder",true),/already exists/);
+  await assert.rejects(transferWorkspaceEntry(folder,"src","src/nested/src","folder",true),/outside the source/);
+  await assert.rejects(transferWorkspaceEntry(folder,"src","../data","folder",true),/relative workspace path/);
+  await transferWorkspaceEntry(folder,"src/nested/doc.pdf","dest/document.pdf","file",true);
+  assert.deepEqual(new Uint8Array(await (await readWorkspaceFile(folder,"dest/document.pdf")).arrayBuffer()),original);
+  assert.ok(!(await listWorkspace(folder)).files.some(f=>f.path==="src/nested/doc.pdf"));
+  await transferWorkspaceEntry(folder,"src","renamed","folder",true);
+  assert.ok(!(await listWorkspace(folder)).folders.includes("src"));
+  assert.ok((await listWorkspace(folder)).folders.includes("renamed/empty"));
+});
+
+test("failed destination write leaves original untouched",async()=>{
+  const {transferWorkspaceEntry,readWorkspaceFile}=await import("../src/ui/device-storage.ts");
+  const folder=new Dir();
+  await saveFile(folder,"original.txt","keep this",true);
+  const dir=await folder.getDirectoryHandle("workspace");
+  const normal=dir.getFileHandle.bind(dir);
+  dir.getFileHandle=async(name,options)=>{
+    const file=await normal(name,options);
+    if(name==="renamed.txt")file.createWritable=async()=>{throw Error("disk full")};
+    return file;
+  };
+  await assert.rejects(transferWorkspaceEntry(folder,"original.txt","renamed.txt","file",true),/original was kept/);
+  assert.equal(await (await readWorkspaceFile(folder,"original.txt")).text(),"keep this");
+});

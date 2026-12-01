@@ -175,3 +175,51 @@ export async function deleteWorkspaceEntry(folder:DeviceFolder,path:string,kind:
   else await dir.getFileHandle(name);
   await dir.removeEntry(name,{recursive:kind==="folder"});
 }
+
+type CopyNode={name:string;kind:"file";file:File}|{name:string;kind:"folder";children:CopyNode[]};
+async function snapshotEntry(dir:DeviceFolder,name:string,kind:"file"|"folder",depth=0):Promise<CopyNode> {
+  if(depth>20)throw Error("Folder nesting is too deep to transfer safely.");
+  if(kind==="file")return {name,kind,file:await (await dir.getFileHandle(name)).getFile()};
+  const source=await dir.getDirectoryHandle(name) as DeviceFolder;
+  const children:CopyNode[]=[];
+  for await(const [child,handle] of source.entries())children.push(await snapshotEntry(source,child,handle.kind==="directory"?"folder":"file",depth+1));
+  children.sort((a,b)=>a.name.localeCompare(b.name));
+  return {name,kind,children};
+}
+function sameSnapshot(a:CopyNode,b:CopyNode):boolean {
+  if(a.kind!==b.kind||a.name!==b.name)return false;
+  if(a.kind==="file"&&b.kind==="file")return a.file.size===b.file.size&&a.file.lastModified===b.file.lastModified;
+  return a.kind==="folder"&&b.kind==="folder"&&a.children.length===b.children.length&&a.children.every((child,i)=>sameSnapshot(child,b.children[i]));
+}
+async function requireMissing(dir:DeviceFolder,name:string) {
+  try {await dir.getFileHandle(name);}
+  catch(e) {if(e instanceof Error&&e.name==="NotFoundError")return; if(e instanceof Error&&e.name==="TypeMismatchError")throw Error("A folder already exists at that destination.");throw e;}
+  throw Error("A file already exists at that destination.");
+}
+async function copySnapshot(dir:DeviceFolder,node:CopyNode,name:string) {
+  await requireMissing(dir,name);
+  if(node.kind==="file"){
+    const file=await dir.getFileHandle(name,{create:true});
+    await write(file,node.file);
+    if((await file.getFile()).size!==node.file.size)throw Error("Copied file size does not match the original.");
+  }else{
+    const dest=await dir.getDirectoryHandle(name,{create:true}) as DeviceFolder;
+    for(const child of node.children)await copySnapshot(dest,child,child.name);
+  }
+}
+// Browsers lack a portable native rename/move for selected folders. Copy first,
+// then remove the source only after the entire copy succeeds and remains unchanged.
+export async function transferWorkspaceEntry(folder:DeviceFolder,source:string,destination:string,kind:"file"|"folder",move=false) {
+  const from=pathParts(source).join("/"),to=pathParts(destination).join("/");
+  if(from.toLowerCase()===to.toLowerCase()||to.toLowerCase().startsWith(from.toLowerCase()+"/"))throw Error("Choose a different destination outside the source folder.");
+  const src=await parent(folder,from,false),dst=await parent(folder,to,false);
+  await requireMissing(dst.dir,dst.name);
+  const snapshot=await snapshotEntry(src.dir,src.name,kind);
+  try {await copySnapshot(dst.dir,snapshot,dst.name);}
+  catch(e){throw Error("Copy incomplete; the original was kept. "+(e instanceof Error?e.message:"Transfer failed."));}
+  if(move){
+    if(!sameSnapshot(snapshot,await snapshotEntry(src.dir,src.name,kind)))throw Error("The source changed while copying. Both copies were kept.");
+    try {await src.dir.removeEntry(src.name,{recursive:kind==="folder"});}
+    catch(e){throw Error("Copied successfully, but the original could not be removed. Both copies were kept. "+(e instanceof Error?e.message:""));}
+  }
+}

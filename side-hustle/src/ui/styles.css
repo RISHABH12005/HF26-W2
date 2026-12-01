@@ -652,3 +652,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
  .workspace-fullscreen .workspace-explorer-head small{display:none}
  .workspace-fullscreen .workspace-explorer-head .workspace-icon-button{padding:3px}
 }
+
+/* A quiet explorer surface, retaining the app's own dark/peach palette. */
+.workspace-blank-editor{flex:1;min-height:0;width:100%;background:#101115}
+.workspace-fullscreen .workspace-root-label{gap:5px;padding:8px 9px;min-height:38px;flex-wrap:wrap}
+.workspace-fullscreen .workspace-root-label>span{flex:1;min-width:0}
+.explorer-quick-actions{display:flex;align-items:center;gap:1px;flex-shrink:0;margin-left:auto}
+.explorer-quick-actions button{padding:4px}
+.explorer-quick-actions button:disabled{opacity:.4}
+.workspace-fullscreen .term-file-tree-entry{height:30px;gap:6px}
+.workspace-fullscreen .term-file-tree-entry.cut-entry{opacity:.48}
+.workspace-fullscreen .term-file-tree-entry.cut-entry.active{opacity:.72}
+.workspace-tree-chevron{display:inline-flex;align-items:center;justify-content:center;width:16px;height:21px;flex-shrink:0;color:#a3a6af}
+.workspace-tree-chevron:hover{color:#f3ba99;background:#2a2b31;border-radius:3px}
+.workspace-explorer .term-workspace-create{padding:7px 8px;gap:6px}
+.workspace-explorer .term-workspace-create input{width:100%;padding:7px 8px}
+.workspace-explorer .term-workspace-create>div{flex-wrap:wrap}
+.workspace-explorer .term-workspace-create>div input{flex:1 1 100%}
+.workspace-explorer .term-workspace-create>div button{flex:1}
+.workspace-rename-dialog label{display:block;color:#b6b7bf;font-size:13px;margin:8px 0}
+.workspace-rename-dialog input{width:100%;padding:10px 12px;border:1px solid #474851;border-radius:6px;background:#101115;color:#e8e8ed;margin-bottom:18px;font:14px 'DM Mono',monospace}
+.workspace-rename-dialog input:focus{border-color:#e9a47e;outline:none}
+.workspace-rename-dialog button[type=submit]{background:#35271f;border-color:#8f614b;color:#efb594}
+.workspace-close-file{margin-left:auto!important}
+.workspace-close-file:hover{color:var(--accent)}
+@media(max-width:640px){
+ .workspace-fullscreen .workspace-root-label{padding:6px}
+ .explorer-quick-actions{flex:1 1 100%;justify-content:space-between}
+ .explorer-quick-actions button{padding:3px}
+}
