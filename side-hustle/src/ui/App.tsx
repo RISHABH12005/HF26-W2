@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { ArrowUp, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download } from "lucide-react";
 
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
@@ -61,47 +61,75 @@ function buildWorkspaceTree(files: WorkspaceFile[], folderPaths: string[]): Work
   return roots;
 }
 
-function WorkspaceTree({ nodes, expandedFolders, activeFilePath, selectedPath, onToggle, onSelect, onImport, onContext, cutPath }: {
+type InlineEdit = {kind:"file"|"folder";path:string;operation:"create"|"rename";name:string};
+function InlineWorkspaceName({edit,busy,onCommit,onCancel}:{edit:InlineEdit;busy:boolean;onCommit:(name:string)=>Promise<boolean>;onCancel:()=>void}) {
+  const input=useRef<HTMLInputElement>(null);
+  const submitting=useRef(false);
+  useEffect(()=>{
+    input.current?.focus();
+    if(edit.operation==="rename")input.current?.select();
+  },[]);
+  return <form className="workspace-inline-name" onSubmit={async event=>{
+    event.preventDefault();event.stopPropagation();
+    if(busy||submitting.current)return;
+    const name=input.current?.value.trim()||"";
+    if(!name){onCancel();return;}
+    submitting.current=true;
+    try{if(!await onCommit(name))input.current?.focus();}
+    finally{submitting.current=false;}
+  }} onContextMenu={event=>event.stopPropagation()}>
+    {edit.kind==="folder"?<Folder size={14}/>:<FileCode2 size={15}/>}
+    <input ref={input} defaultValue={edit.name} aria-label={edit.operation==="create"?"New "+edit.kind+" name":"Rename "+edit.kind} placeholder={edit.operation==="create"?"Name":undefined} autoComplete="off" spellCheck={false} readOnly={busy} onBlur={()=>{if(!submitting.current&&!busy)onCancel();}} onKeyDown={event=>{
+      if(event.key==="Escape"){event.preventDefault();event.stopPropagation();if(!submitting.current)onCancel();}
+      else event.stopPropagation();
+    }}/>
+  </form>;
+}
+function WorkspaceTree({ nodes, expandedFolders, activeFilePath, selectedPath, onToggle, onSelect, onImport, onContext, cutPath, onRename, edit, editRow, parent="" }: {
   nodes: WorkspaceNode[];
   expandedFolders: Set<string>;
   activeFilePath: string;
   selectedPath: string;
   cutPath:string;
+  onRename:(node:WorkspaceNode)=>void;
+  edit:InlineEdit|null;
+  editRow:React.ReactNode;
+  parent?:string;
   onToggle: (path: string) => void;
   onSelect: (node: WorkspaceNode) => void;
   onContext:(target:WorkspaceTarget,x:number,y:number)=>void;
   onImport: (data:DataTransfer,path:string)=>void;
 }) {
-  if (!nodes.length) return <div className="term-file-tree-empty">This folder is empty.</div>;
-  return <ul className="term-file-tree-list">{nodes.map(node => {
+  return <ul className="term-file-tree-list">{edit?.operation==="create"&&edit.path===parent&&<li>{editRow}</li>}{nodes.map(node => {
     const isFolder = node.kind === "folder";
     const isExpanded = expandedFolders.has(node.path);
     return <li key={node.path}>
-      <button
+      {edit?.operation==="rename"&&edit.path===node.path?editRow:<button
         type="button"
         className={"term-file-tree-entry" + (node.path === selectedPath ? " active" : "") + (node.path===activeFilePath?" opened":"") + (cutPath&&(node.path===cutPath||node.path.startsWith(cutPath+"/"))?" cut-entry":"")}
         aria-expanded={isFolder ? isExpanded : undefined}
         title={node.path}
+        aria-label={node.name}
         aria-pressed={node.path===selectedPath}
         onClick={() => onSelect(node)}
         draggable
         onDragStart={event=>{event.dataTransfer.setData(WORKSPACE_DRAG,JSON.stringify({path:node.path,kind:node.kind}));event.dataTransfer.effectAllowed="move";event.stopPropagation();}}
-        onDoubleClick={()=>{if(isFolder)onToggle(node.path);}}
+        onDoubleClick={()=>onRename(node)}
         onContextMenu={event=>{event.preventDefault();event.stopPropagation();onContext(node,event.clientX,event.clientY);}}
         onKeyDown={event=>{
           if(event.key==="ContextMenu"||(event.shiftKey&&event.key==="F10")){event.preventDefault();event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();onContext(node,rect.left+15,rect.bottom);}
           if(isFolder&&event.key==="ArrowRight"&&!isExpanded){event.preventDefault();onToggle(node.path);}
           if(isFolder&&event.key==="ArrowLeft"&&isExpanded){event.preventDefault();onToggle(node.path);}
         }}
-        onDragOver={event=>{if(isFolder && (event.dataTransfer.types.includes("Files")||event.dataTransfer.types.includes(WORKSPACE_DRAG))){event.preventDefault();event.stopPropagation();event.currentTarget.classList.add("drop-target");}}}
+        onDragOver={event=>{if((event.dataTransfer.types.includes("Files")||event.dataTransfer.types.includes(WORKSPACE_DRAG))){event.preventDefault();event.stopPropagation();event.currentTarget.classList.add("drop-target");}}}
         onDragLeave={event=>event.currentTarget.classList.remove("drop-target")}
-        onDrop={event=>{if(isFolder){event.preventDefault();event.stopPropagation();event.currentTarget.classList.remove("drop-target");onImport(event.dataTransfer,node.path);}}}
+        onDrop={event=>{event.preventDefault();event.stopPropagation();event.currentTarget.classList.remove("drop-target");onImport(event.dataTransfer,isFolder?node.path:parentPath(node.path));}}
       >
         {isFolder
-          ? <><span className="workspace-tree-chevron" onClick={event=>{event.stopPropagation();onToggle(node.path);}} aria-hidden="true">{isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>{isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}</>
+          ? <><span className="workspace-tree-chevron" onClick={event=>{event.stopPropagation();onSelect(node);onToggle(node.path);}} onDoubleClick={event=>event.stopPropagation()} aria-hidden="true">{isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>{isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}</>
           : /\.pdf$/i.test(node.name)?<FileText size={15} color={fileColor(node.path)}/>: /\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(node.name)?<FileImage size={15} color={fileColor(node.path)}/>:<FileCode2 size={15} color={fileColor(node.path)}/>}
         <span>{node.name}</span>
-      </button>
+      </button>}
       {isFolder && isExpanded && <WorkspaceTree
         nodes={node.children || []}
         expandedFolders={expandedFolders}
@@ -112,6 +140,10 @@ function WorkspaceTree({ nodes, expandedFolders, activeFilePath, selectedPath, o
         onToggle={onToggle}
         onSelect={onSelect}
         onImport={onImport}
+        onRename={onRename}
+        edit={edit}
+        editRow={editRow}
+        parent={node.path}
       />}
     </li>;
   })}</ul>;
@@ -154,23 +186,17 @@ export default function App() {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [activeFilePath, setActiveFilePath] = useState("");
   const [draftFileContent, setDraftFileContent] = useState("");
-  const [creatingEntry, setCreatingEntry] = useState<"file" | "folder" | null>(null);
-  const [entryPath, setEntryPath] = useState("");
+  const [inlineEdit,setInlineEdit]=useState<InlineEdit|null>(null);
   const [fileError, setFileError] = useState("");
   const [fileSearch,setFileSearch]=useState("");
   const [importing,setImporting]=useState(false);
   const [dragOver,setDragOver]=useState(false);
   const [selectedWorkspacePath,setSelectedWorkspacePath]=useState("");
   const [workspaceMenu,setWorkspaceMenu]=useState<MenuPosition|null>(null);
-  const [deleteTarget,setDeleteTarget]=useState<WorkspaceTarget|null>(null);
-  const [entryParent,setEntryParent]=useState("");
   const [importTarget,setImportTarget]=useState("");
   const [deleting,setDeleting]=useState(false);
   const [transferring,setTransferring]=useState(false);
   const [clipboardEntry,setClipboardEntry]=useState<(FileTarget&{operation:"copy"|"cut"})|null>(null);
-  const [renameTarget,setRenameTarget]=useState<FileTarget|null>(null);
-  const [renameName,setRenameName]=useState("");
-  const [moveRequest,setMoveRequest]=useState<{source:FileTarget;destination:string}|null>(null);
   const [previewFile,setPreviewFile]=useState<File|null>(null);
   const [previewError,setPreviewError]=useState("");
   const importRef=useRef<HTMLInputElement>(null);
@@ -218,8 +244,8 @@ export default function App() {
     setHistory(data.history); setUsage(data.usage); setLastUsages(data.lastUsages); setSessionSources(data.sessionSources);
     const active=data.history.find(s=>s.id===data.activeId);
     setHistoryId(active?.id || ""); setMessages(active?.messages || []); setSessionTitle(active?.title || "");
-    setSources(data.sources); setSessionId(""); setInput(""); setWorkspaceFiles([]); setWorkspaceFolders([]); setPreviewFile(null); setFileSearch("");setSelectedWorkspacePath("");setWorkspaceMenu(null);setDeleteTarget(null);setClipboardEntry(null);setRenameTarget(null);setMoveRequest(null);
-    setActiveFilePath(""); setDraftFileContent(""); setCreatingEntry(null);
+    setSources(data.sources); setSessionId(""); setInput(""); setWorkspaceFiles([]); setWorkspaceFolders([]); setPreviewFile(null); setFileSearch("");setSelectedWorkspacePath("");setWorkspaceMenu(null);setClipboardEntry(null);setInlineEdit(null);
+    setActiveFilePath(""); setDraftFileContent(""); setInlineEdit(null);
   }
   function legacyData(data:DeviceData) {
     // Migrate existing browser data only into a new folder; avoid merging counters twice.
@@ -308,9 +334,10 @@ export default function App() {
       if (e.isComposing || e.defaultPrevented) return;
       if(palette==="files" && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="s") { e.preventDefault();void saveWorkspaceFile();return; }
       if(palette==="files" && e.target instanceof HTMLElement && e.target.closest(".term-file-tree-entry") && !e.isComposing){
-        const target=selectedTarget();
+        const focusedPath=e.target.closest<HTMLElement>(".term-file-tree-entry")?.title;
+        const target=focusedPath?(workspaceFolders.includes(focusedPath)?{path:focusedPath,kind:"folder" as const}:workspaceFiles.some(f=>f.path===focusedPath)?{path:focusedPath,kind:"file" as const}:null):null;
         if(e.key==="F2"&&target){e.preventDefault();beginRename(target);return;}
-        if(e.key==="Delete"&&target){e.preventDefault();askDelete(target);return;}
+        if(e.key==="Delete"&&target){e.preventDefault();if(!e.repeat)void removeWorkspaceEntry(target);return;}
         if((e.ctrlKey||e.metaKey)&&["c","x","v"].includes(e.key.toLowerCase())){
           e.preventDefault();
           if(e.key.toLowerCase()==="v")pasteInto(target?.kind==="folder"?target.path:parentPath(target?.path||""));
@@ -322,11 +349,8 @@ export default function App() {
       if (shortcut) { e.preventDefault(); if (!e.repeat) runCommand(shortcut.id); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); if (!e.repeat) openCommands(); }
       if (e.key === "Escape") {
-        if(palette==="files"&&renameTarget){e.preventDefault();setRenameTarget(null);return;}
-        if(palette==="files"&&moveRequest){e.preventDefault();setMoveRequest(null);return;}
-        if(palette==="files"&&deleteTarget){e.preventDefault();setDeleteTarget(null);return;}
         if(palette==="files"&&workspaceMenu){e.preventDefault();setWorkspaceMenu(null);return;}
-        if(palette==="files"&&creatingEntry){e.preventDefault();setCreatingEntry(null);return;}
+        if(palette==="files"&&inlineEdit){e.preventDefault();setInlineEdit(null);return;}
         setPalette(null); setSlashDismissed(true);
       }
     };
@@ -461,7 +485,7 @@ export default function App() {
   function openFiles() {
     if (!requireStorage()) return;
     setPalette("files");
-    setWorkspaceMenu(null);setDeleteTarget(null);setCreatingEntry(null);setRenameTarget(null);setMoveRequest(null);
+    setWorkspaceMenu(null);setInlineEdit(null);
     setQuery("");
     void loadWorkspace();
   }
@@ -522,17 +546,16 @@ export default function App() {
       setSavingFile(false);
     }
   }
-  async function createWorkspaceEntry(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = entryPath.trim();
-    const path = entryParent?entryParent+"/"+name:name;
-    if (!name || workspaceBusy || !requireStorage() || !store) return;
-    if(draftDirty){setFileError("Save or discard the current edit before creating a new entry.");return;}
+  async function createWorkspaceEntry(edit:InlineEdit,name:string):Promise<boolean> {
+    const path = joinWorkspacePath(edit.path,name);
+    if (!name || workspaceBusy || !requireStorage() || !store) return false;
+    if(draftDirty && edit.kind==="file"){setFileError("Save or discard the current edit before creating a new file.");return false;}
+    if([...workspaceFolders,...workspaceFiles.map(f=>f.path)].some(existing=>existing.toLowerCase()===path.toLowerCase())){setFileError("An item with this name already exists.");return false;}
     setSavingFile(true);
     setFileError("");
     try {
-      const isFolder = creatingEntry === "folder";
-      if(isFolder) await createFolder(store.folder,path);
+      const isFolder = edit.kind === "folder";
+      if(isFolder) await createFolder(store.folder,path,true);
       else await saveFile(store.folder,path,"",true);
       const data = await listWorkspace(store.folder);
       setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
@@ -546,10 +569,9 @@ export default function App() {
         expandWorkspacePath(path);
         notify("File created");
       }
-      setEntryPath("");
-      setCreatingEntry(null);
+      setInlineEdit(null);return true;
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : `Unable to create ${creatingEntry}.`);
+      setFileError(err instanceof Error ? err.message : `Unable to create ${edit.kind}.`);return false;
     } finally {setSavingFile(false);}
   }
   async function importEntries(entries:Promise<ImportEntry[]>|ImportEntry[],target="") {
@@ -581,29 +603,27 @@ export default function App() {
         const source=JSON.parse(data.getData(WORKSPACE_DRAG)) as FileTarget;
         if(!["file","folder"].includes(source.kind)||!(source.kind==="file"?workspaceFiles.some(f=>f.path===source.path):workspaceFolders.includes(source.path)))return;
         const destination=joinWorkspacePath(target,source.path.split("/").pop()!);
-        if(destination!==source.path)setMoveRequest({source,destination});
+        if(destination!==source.path)void transferEntry(source,destination,true);
       }catch{}
     }else if(data.types.includes("Files"))void importEntries(captureDrop(data),target);
   }
   function showWorkspaceMenu(target:WorkspaceTarget,x:number,y:number) {
-    if(deleteTarget||renameTarget||moveRequest)return;
+    setInlineEdit(null);setSelectedWorkspacePath(target.path);
     setWorkspaceMenu({target,x,y});
   }
   function beginCreate(kind:"file"|"folder",parentPath:string) {
-    setEntryParent(parentPath);setEntryPath("");setCreatingEntry(kind);setFileError("");
+    if(workspaceBusy)return;
+    setFileSearch("");setFileError("");setSelectedWorkspacePath(parentPath);
+    expandWorkspacePath(joinWorkspacePath(parentPath,"child"));
+    setInlineEdit({kind,path:parentPath,operation:"create",name:""});
   }
   function openImport(parentPath="") {setImportTarget(parentPath);importRef.current?.click();}
-  function askDelete(target:WorkspaceTarget) {
-    if(target.kind==="root"||workspaceBusy)return;
+  async function removeWorkspaceEntry(target:WorkspaceTarget) {
+    if(target.kind==="root"||workspaceBusy||!requireStorage()||!store)return;
     if(draftDirty&&(activeFilePath===target.path||activeFilePath.startsWith(target.path+"/"))){
       setFileError("Save or discard the current edit before deleting it.");return;
     }
-    setDeleteTarget(target);
-  }
-  async function confirmDelete() {
-    const target=deleteTarget;
-    if(!target || target.kind==="root" || workspaceBusy || !requireStorage() || !store)return;
-    setDeleteTarget(null);setDeleting(true);setFileError("");
+    setInlineEdit(null);setDeleting(true);setFileError("");
     const matches=(path:string)=>path===target.path||(target.kind==="folder"&&path.startsWith(target.path+"/"));
     try {
       await deleteWorkspaceEntry(store.folder,target.path,target.kind);
@@ -625,7 +645,8 @@ export default function App() {
   function targetFolder() {const target=selectedTarget();return target?.kind==="folder"?target.path:parentPath(target?.path||"");}
   function beginRename(target:FileTarget) {
     if(workspaceBusy)return;
-    setRenameTarget(target);setRenameName(target.path.split("/").pop()!);setFileError("");
+    if(draftDirty&&(activeFilePath===target.path||activeFilePath.startsWith(target.path+"/"))){setFileError("Save or discard the current edit before renaming it.");return;}
+    setSelectedWorkspacePath(target.path);setInlineEdit({kind:target.kind,path:target.path,operation:"rename",name:target.path.split("/").pop()!});setFileError("");
   }
   function copyOrCut(target:FileTarget,operation:"copy"|"cut") {
     if(workspaceBusy)return;
@@ -657,12 +678,15 @@ export default function App() {
       return false;
     }finally{setTransferring(false);}
   }
-  async function submitRename(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();const target=renameTarget,name=renameName.trim();
-    if(!target||!name||name.includes("/")||name.includes("\\")){setFileError("Enter a single file or folder name.");return;}
-    const destination=joinWorkspacePath(parentPath(target.path),name);
-    if(destination===target.path){setRenameTarget(null);return;}
-    if(await transferEntry(target,destination,true))setRenameTarget(null);
+  async function commitInlineName(name:string):Promise<boolean> {
+    const edit=inlineEdit;
+    if(!edit)return false;
+    if(!name||name==="."||name===".."||/[\\/]/.test(name)){setFileError("Enter a single file or folder name.");return false;}
+    if(edit.operation==="create")return createWorkspaceEntry(edit,name);
+    const destination=joinWorkspacePath(parentPath(edit.path),name);
+    if(destination===edit.path){setInlineEdit(null);return true;}
+    if(await transferEntry(edit,destination,true)){setInlineEdit(null);return true;}
+    return false;
   }
   function pasteInto(folder:string) {
     if(!clipboardEntry||workspaceBusy)return;
@@ -695,7 +719,7 @@ export default function App() {
     if(target.kind!=="root"){
       const item:FileTarget={path:target.path,kind:target.kind};
       actions.push(
-        {label:"Rename…",icon:<Pencil size={15}/>,run:()=>beginRename(item),disabled:workspaceBusy,divider:true},
+        {label:"Rename",icon:<Pencil size={15}/>,run:()=>beginRename(item),disabled:workspaceBusy,divider:true},
         {label:"Cut",icon:<Scissors size={15}/>,run:()=>copyOrCut(item,"cut"),disabled:workspaceBusy},
         {label:"Copy",icon:<Copy size={15}/>,run:()=>copyOrCut(item,"copy"),disabled:workspaceBusy},
         {label:"Copy relative path",icon:<Link size={15}/>,run:()=>void copyRelativePath(target.path)}
@@ -711,7 +735,7 @@ export default function App() {
       {label:"Collapse all folders",icon:<ListCollapse size={15}/>,run:()=>setExpandedFolders(new Set())}
     );
     if(target.kind==="root")actions.push({label:"Open storage settings",icon:<FolderOpen size={15}/>,run:openStorage,disabled:workspaceBusy});
-    else actions.push({label:target.kind==="folder"?"Delete folder…":"Delete file…",icon:<Trash2 size={15}/>,run:()=>askDelete(target),danger:true,disabled:workspaceBusy,divider:true});
+    else actions.push({label:target.kind==="folder"?"Delete folder":"Delete file",icon:<Trash2 size={15}/>,run:()=>void removeWorkspaceEntry(target),danger:true,disabled:workspaceBusy,divider:true});
     actions.push({label:"Back to chat",icon:<ArrowLeft size={15}/>,run:()=>setPalette(null),divider:true});
     return actions;
   }
@@ -981,14 +1005,11 @@ export default function App() {
               <button className="workspace-icon-button" title="Import files" aria-label="Import files" disabled={workspaceBusy} onClick={()=>openImport(targetFolder())}><Upload size={15}/></button>
               <button className="workspace-icon-button" title="Refresh files" aria-label="Refresh files" disabled={workspaceBusy} onClick={()=>void loadWorkspace()}><RefreshCw size={14}/></button>
               <button className="workspace-icon-button" title="Collapse all folders" aria-label="Collapse all folders" onClick={()=>setExpandedFolders(new Set())}><ListCollapse size={15}/></button>
-            </div></div>        {creatingEntry && <form className="term-workspace-create" onSubmit={event => void createWorkspaceEntry(event)}>
-          <label htmlFor="workspace-entry-path">New {creatingEntry} in {entryParent||"workspace"}</label>
-          <div><input id="workspace-entry-path" autoFocus value={entryPath} onChange={event => setEntryPath(event.target.value)} placeholder={creatingEntry === "folder" ? "src/components" : "src/components/App.tsx"} /><button type="submit" disabled={!entryPath.trim()||workspaceBusy}>Create</button><button type="button" onClick={() => setCreatingEntry(null)}>Cancel</button></div>
-        </form>}
+            </div></div>
 
             <label className="workspace-search"><Search size={14}/><input aria-label="Filter workspace files" placeholder="Filter files…" value={fileSearch} onChange={e=>setFileSearch(e.target.value)}/>{fileSearch&&<button className="workspace-icon-button" aria-label="Clear filter" onClick={()=>setFileSearch("")}><X size={13}/></button>}</label>
-            <div className="term-file-tree" aria-label="Workspace files">
-              {loadingFiles ? <div className="term-file-tree-empty">Loading files...</div> : <WorkspaceTree nodes={workspaceTree} expandedFolders={displayedFolders} activeFilePath={activeFilePath} selectedPath={selectedWorkspacePath} cutPath={clipboardEntry?.operation==="cut"?clipboardEntry.path:""} onToggle={toggleWorkspaceFolder} onSelect={selectWorkspaceNode} onImport={dropFiles} onContext={showWorkspaceMenu}/>}
+            <div className="term-file-tree" aria-label="Workspace files" onClick={event=>{if(event.target===event.currentTarget||event.target instanceof HTMLUListElement)setSelectedWorkspacePath("");}}>
+              {loadingFiles ? <div className="term-file-tree-empty">Loading files...</div> : <WorkspaceTree nodes={workspaceTree} expandedFolders={displayedFolders} activeFilePath={activeFilePath} selectedPath={selectedWorkspacePath} cutPath={clipboardEntry?.operation==="cut"?clipboardEntry.path:""} onToggle={toggleWorkspaceFolder} onSelect={selectWorkspaceNode} onImport={dropFiles} onContext={showWorkspaceMenu} onRename={beginRename} edit={inlineEdit} editRow={inlineEdit&&<InlineWorkspaceName key={inlineEdit.operation+":"+inlineEdit.path+":"+inlineEdit.kind} edit={inlineEdit} busy={workspaceBusy} onCommit={commitInlineName} onCancel={()=>setInlineEdit(null)}/>}/>}
             </div>
 
           </aside>
@@ -1002,10 +1023,7 @@ export default function App() {
             </> : <div className="workspace-blank-editor" onContextMenu={event=>{event.preventDefault();showWorkspaceMenu({kind:"root",path:""},event.clientX,event.clientY);}}/>}
           </div>
         </div>
-        {renameTarget&&<div className="workspace-delete-overlay" onMouseDown={event=>{if(event.target===event.currentTarget&&!transferring)setRenameTarget(null);}}><form className="workspace-delete-dialog workspace-rename-dialog" onSubmit={event=>void submitRename(event)}><h2>Rename {renameTarget.kind}</h2><label htmlFor="workspace-rename-name">New name</label><input id="workspace-rename-name" autoFocus value={renameName} onChange={e=>setRenameName(e.target.value)} onFocus={e=>e.target.select()} disabled={transferring}/>{fileError&&<p role="alert">{fileError}</p>}<div><button type="button" disabled={transferring} onClick={()=>setRenameTarget(null)}>Cancel</button><button type="submit" disabled={transferring||!renameName.trim()}>{transferring?"Renaming…":"Rename"}</button></div></form></div>}
-        {moveRequest&&<div className="workspace-delete-overlay"><section role="alertdialog" aria-modal="true" className="workspace-delete-dialog"><h2>Move {moveRequest.source.kind}?</h2><p><strong>{moveRequest.source.path}</strong> → <strong>{moveRequest.destination}</strong></p><div><button autoFocus onClick={()=>setMoveRequest(null)}>Cancel</button><button onClick={()=>{const request=moveRequest;setMoveRequest(null);void transferEntry(request.source,request.destination,true);}}>Move</button></div></section></div>}
         {workspaceMenu&&<WorkspaceContextMenu position={workspaceMenu} actions={workspaceActions(workspaceMenu.target)} close={()=>setWorkspaceMenu(null)}/>}
-        {deleteTarget&&<div className="workspace-delete-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setDeleteTarget(null);}}><section role="alertdialog" aria-modal="true" aria-labelledby="workspace-delete-title" className="workspace-delete-dialog"><Trash2 size={23}/><h2 id="workspace-delete-title">Delete {deleteTarget.kind}?</h2><p><strong>{deleteTarget.path}</strong> {deleteTarget.kind==="folder"?"and all its contents will be permanently removed from your local workspace.":"will be permanently removed from your local workspace."}</p><div><button autoFocus onClick={()=>setDeleteTarget(null)}>Cancel</button><button className="workspace-delete-confirm" onClick={()=>void confirmDelete()}>Delete {deleteTarget.kind}</button></div></section></div>}
         {dragOver&&<div className="workspace-drag-overlay"><Upload size={30}/><strong>Drop to import into workspace</strong><span>Files stay on your device</span></div>}
       </div>}
       {palette!=="files"&&<div className="term-palette-bottom">{palette === "commands" ? <><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></> : <span><kbd>esc</kbd> close</span>}</div>}

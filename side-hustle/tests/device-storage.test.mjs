@@ -137,3 +137,15 @@ test("failed destination write leaves original untouched",async()=>{
   await assert.rejects(transferWorkspaceEntry(folder,"original.txt","renamed.txt","file",true),/original was kept/);
   assert.equal(await (await readWorkspaceFile(folder,"original.txt")).text(),"keep this");
 });
+
+test("explicit folder creation rejects duplicate names without changing existing contents",async()=>{
+  const folder=new Dir();
+  await createFolder(folder,"project",true);
+  await saveFile(folder,"project/keep.txt","keep",true);
+  await assert.rejects(createFolder(folder,"project",true),/already exists/);
+  await assert.rejects(createFolder(folder,"project/keep.txt",true),/already exists/);
+  assert.deepEqual(await listWorkspace(folder),{files:[{path:"project/keep.txt",content:"keep"}],folders:["project"]});
+  // Imports may still reuse existing directories.
+  await createFolder(folder,"project");
+  assert.equal((await listWorkspace(folder)).files.length,1);
+});

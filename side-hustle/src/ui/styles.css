@@ -298,12 +298,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .term-workspace { display: flex; min-height: 0; flex: 1; flex-direction: column; background: #141519; }
 .term-workspace-toolbar { display: flex; height: 54px; flex: 0 0 54px; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid #2b2c33; color: #aeb0b8; font-size: 13px; }
 .term-workspace-toolbar>div { display: flex; align-items: center; gap: 7px; margin-right: auto; color: #dedee2; }
-.term-workspace-toolbar>button, .term-workspace-create button, .term-file-editor-head button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 9px; border: 1px solid #393a42; border-radius: 6px; background: #202127; color: #c4c5cc; font-size: 13px; }
-.term-workspace-toolbar>button:hover, .term-workspace-create button:hover, .term-file-editor-head button:hover { border-color: rgba(233, 164, 126, .6); color: #f0b18e; }
-.term-workspace-create { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border-bottom: 1px solid #2b2c33; color: #b5b6bd; font-size: 13px; }
-.term-workspace-create>div { display: flex; gap: 7px; }
-.term-workspace-create input { min-width: 0; flex: 1; padding: 7px 9px; border: 1px solid #393a42; border-radius: 6px; background: #101115; color: #e8e8ec; font-size: 13px; }
-.term-workspace-create button:disabled, .term-file-editor-head button:disabled { opacity: .5; cursor: default; }
+.term-workspace-toolbar>button, .term-file-editor-head button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 9px; border: 1px solid #393a42; border-radius: 6px; background: #202127; color: #c4c5cc; font-size: 13px; }
+.term-workspace-toolbar>button:hover, .term-file-editor-head button:hover { border-color: rgba(233, 164, 126, .6); color: #f0b18e; }
+.term-file-editor-head button:disabled { opacity: .5; cursor: default; }
 .term-workspace-error { padding: 8px 12px; border-bottom: 1px solid #633b31; background: #281b19; color: #efb094; font-size: 13px; }
 .term-workspace-body { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(220px, 310px) minmax(0, 1fr); }
 .term-file-tree { min-width: 0; overflow: auto; padding: 9px 7px; border-right: 1px solid #2b2c33; background: #17181d; }
@@ -636,15 +633,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .workspace-context-menu button.danger:hover,.workspace-context-menu button.danger:focus-visible{background:#432a2a}
 .workspace-context-menu button:disabled{opacity:.42;cursor:default}
 .workspace-menu-divider{border-top:1px solid #373942;margin-top:4px;padding-top:4px}
-.workspace-delete-overlay{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:#0009;z-index:70;backdrop-filter:blur(3px)}
-.workspace-delete-dialog{width:min(100%,420px);padding:23px;border:1px solid #45434a;border-radius:12px;background:#1c1d22;color:#e2e3e8;box-shadow:0 12px 40px #0009}
-.workspace-delete-dialog>svg{color:#ed9089}
-.workspace-delete-dialog h2{font-size:19px;margin:9px 0}
-.workspace-delete-dialog p{font-size:14px;color:#bfc0c9;line-height:1.6;overflow-wrap:anywhere;margin:0 0 22px}
-.workspace-delete-dialog>div{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-.workspace-delete-dialog button{padding:9px 14px;border:1px solid #484951;border-radius:6px;background:#2b2c32;color:#e4e5e9;font-size:13px}
-.workspace-delete-dialog button.workspace-delete-confirm{border-color:#ad5b56;background:#713a38;color:#fff0ed}
-.workspace-delete-dialog button:hover{filter:brightness(1.15)}
 @media(max-width:640px){
  .workspace-fullscreen .workspace-upgraded .term-workspace-body{grid-template-columns:minmax(115px,34%) minmax(0,1fr)}
  .workspace-fullscreen .workspace-explorer-head{padding:7px 4px;gap:3px}
@@ -665,15 +653,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .workspace-fullscreen .term-file-tree-entry.cut-entry.active{opacity:.72}
 .workspace-tree-chevron{display:inline-flex;align-items:center;justify-content:center;width:16px;height:21px;flex-shrink:0;color:#a3a6af}
 .workspace-tree-chevron:hover{color:#f3ba99;background:#2a2b31;border-radius:3px}
-.workspace-explorer .term-workspace-create{padding:7px 8px;gap:6px}
-.workspace-explorer .term-workspace-create input{width:100%;padding:7px 8px}
-.workspace-explorer .term-workspace-create>div{flex-wrap:wrap}
-.workspace-explorer .term-workspace-create>div input{flex:1 1 100%}
-.workspace-explorer .term-workspace-create>div button{flex:1}
-.workspace-rename-dialog label{display:block;color:#b6b7bf;font-size:13px;margin:8px 0}
-.workspace-rename-dialog input{width:100%;padding:10px 12px;border:1px solid #474851;border-radius:6px;background:#101115;color:#e8e8ed;margin-bottom:18px;font:14px 'DM Mono',monospace}
-.workspace-rename-dialog input:focus{border-color:#e9a47e;outline:none}
-.workspace-rename-dialog button[type=submit]{background:#35271f;border-color:#8f614b;color:#efb594}
 .workspace-close-file{margin-left:auto!important}
 .workspace-close-file:hover{color:var(--accent)}
 @media(max-width:640px){
@@ -681,3 +660,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
  .explorer-quick-actions{flex:1 1 100%;justify-content:space-between}
  .explorer-quick-actions button{padding:3px}
 }
+
+/* Name directly in the explorer tree; Enter saves, Escape or blur cancels. */
+.workspace-inline-name{display:flex;align-items:center;gap:7px;min-width:0;height:30px;padding:0 6px;color:#d9a589}
+.workspace-inline-name>svg{flex-shrink:0}
+.workspace-inline-name input{width:100%;min-width:0;height:26px;padding:0 6px;border:1px solid #e9a47e;border-radius:3px;outline:0;background:#101115;color:#e8e8ed;font:inherit;font-size:13px}
+.workspace-inline-name input::placeholder{color:#858893}

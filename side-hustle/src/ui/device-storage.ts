@@ -158,8 +158,9 @@ export async function importWorkspaceFile(folder:DeviceFolder,path:string,file:B
   catch(e){if(!(e instanceof Error) || e.name!=="NotFoundError") throw e;}
   await write(await dir.getFileHandle(name,{create:true}),file);
 }
-export async function createFolder(folder:DeviceFolder,path:string) {
+export async function createFolder(folder:DeviceFolder,path:string,exclusive=false) {
   const {dir,name}=await parent(folder,path,true);
+  if(exclusive)await requireMissing(dir,name);
   await dir.getDirectoryHandle(name,{create:true});
 }
 export async function archiveAttachment(folder:DeviceFolder,file:File) {
@@ -168,7 +169,7 @@ export async function archiveAttachment(folder:DeviceFolder,file:File) {
   await write(await dir.getFileHandle(name,{create:true}),file);
 }
 
-// Called only after the user explicitly confirms removal. Never permit deleting the workspace root.
+// Called after the user chooses Delete. Never permit deleting the workspace root.
 export async function deleteWorkspaceEntry(folder:DeviceFolder,path:string,kind:"file"|"folder") {
   const {dir,name}=await parent(folder,path,false);
   if(kind==="folder") await dir.getDirectoryHandle(name);
