@@ -1,5 +1,5 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download } from "lucide-react";
+import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download, CircleHelp } from "lucide-react";
 
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
@@ -901,6 +901,7 @@ export default function App() {
     }
   };
   return <div className="terminal-app">
+    {!palette && <button type="button" className="app-help-trigger" onClick={()=>runCommand("help")} title="Help & shortcuts (Alt+7)" aria-label="Help and shortcuts"><CircleHelp size={20} aria-hidden="true"/></button>}
     <main className="term-main">
       {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
@@ -1003,7 +1004,7 @@ export default function App() {
         </div>) : <p className="term-palette-empty">{history.length ? "No matching chats." : "No saved chats yet. Start a conversation to build your history."}</p>}</div>
       </div>}
       {palette === "help" && <div className="help-panel">
-        <p>On PC, the chat interface is keyboard-first. Type <kbd>/</kbd> in the chat box or press <kbd>Ctrl+K</kbd> to access commands without a toolbar. Use the commands below to switch models, start chats, open history, and more.</p>
+        <p>On PC, the chat interface is keyboard-first. Type <kbd>/</kbd> in the chat box or press <kbd>Ctrl+K</kbd> to access commands without a toolbar. The question-mark icon opens this Help panel. Use the commands below to switch models, start chats, open history, and more.</p>
         <h3>Application commands</h3>
         <div className="help-command-list">{commands.map(c=><div key={c.id} className="help-command"><span><strong>{c.title}</strong><small>{c.description}</small></span><code>{c.slash}</code><kbd>{c.shortcut}</kbd></div>)}</div>
         {helpSections.map(section=><section key={section.title} className="help-section"><h3>{section.title}</h3><div className="help-command-list">{section.rows.map(row=><div key={row.action} className="help-command"><span>{row.action}</span><kbd>{row.keys}</kbd></div>)}</div></section>)}

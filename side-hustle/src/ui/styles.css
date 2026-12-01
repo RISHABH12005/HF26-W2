@@ -738,3 +738,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .help-section{display:grid;gap:5px;min-width:0}
 .help-panel .help-command kbd{max-width:52%;white-space:normal;text-align:right;line-height:1.4}
 .help-panel>h3,.help-section>h3{color:#edb290}
+
+
+/* A single desktop Help affordance, outside the centered chat column. */
+.app-help-trigger{position:fixed;top:14px;right:18px;z-index:5;display:grid;place-items:center;width:36px;height:36px;border:1px solid #34353d;border-radius:9px;background:#15161b;color:#aaaab4;transition:color .15s ease,border-color .15s ease,background .15s ease}
+.app-help-trigger:hover{color:var(--accent);border-color:#765645;background:#242024}
+@media(min-width:651px) and (max-width:950px){.chat-header{padding-right:46px}}
+@media(max-width:650px){.app-help-trigger{display:none}}
+@media(prefers-reduced-motion:reduce){.app-help-trigger{transition:none}}

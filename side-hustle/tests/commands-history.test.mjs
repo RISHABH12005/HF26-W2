@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {commands,helpSections,slashMatches,isSlashInput,filterCommands,shortcutCommand} from "../src/ui/commands.ts";
 import {readHistory,saveSession,searchHistory} from "../src/ui/history.ts";
 
@@ -51,4 +52,14 @@ test("Help reflects current desktop, rename, generation and workspace controls",
   assert.equal(keys("Rename focused file / folder"),"Double click / F2");
   assert.equal(keys("Confirm new file, folder or rename"),"Enter");
   assert.equal(rows.some(row=>/agent|build \/ plan/i.test(row.action)),false);
+});
+
+test("desktop question-mark button opens the same Help panel as the slash and keyboard commands",()=>{
+  const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+  const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
+  assert.match(app,/className="app-help-trigger" onClick=\{\(\)=>runCommand\("help"\)\}/);
+  assert.match(app,/aria-label="Help and shortcuts"><CircleHelp/);
+  assert.match(app,/case "help": setPalette\("help"\)/);
+  assert.match(css,/\.app-help-trigger\{position:fixed;top:14px;right:18px/);
+  assert.equal(slashMatches("/help")[0].id,"help");
 });
