@@ -231,3 +231,14 @@ test("deletion protection persists and blocks operations including stale tabs",a
   await reopened.save(data());await reopened.destructive(destroy);
   assert.equal(deleted,true);
 });
+
+test("custom provider name and URL survive local storage without saving credentials",async()=>{
+  const folder=new Dir(),store=new DeviceStore(folder);
+  const d=data();d.settings.provider="compatible";d.settings.providerLabel="My provider";d.settings.compatibleUrl="https://example.com/openai/v1";d.settings.apiKey="unsaved key";
+  await store.load();await store.save(d);
+  const reopened=await new DeviceStore(folder).load();
+  assert.equal(reopened.settings.provider,"compatible");
+  assert.equal(reopened.settings.providerLabel,"My provider");
+  assert.equal(reopened.settings.compatibleUrl,"https://example.com/openai/v1");
+  assert.ok(!JSON.stringify(reopened).includes("unsaved key"));
+});

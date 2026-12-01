@@ -1,3 +1,4 @@
+import { cleanProviderLabel } from "./custom-provider.ts";
 import { createStorageKey, decryptStorage, encryptStorage, encryptedEnvelope, PasswordRequiredError, type StorageKey } from "./storage-crypto.ts";
 import { fileKind, MAX_IMPORT_BYTES, MAX_TEXT_BYTES, type WorkspaceFile } from "./workspace-files.ts";
 import { type ChatSession, type Message } from "./history.ts";
@@ -9,7 +10,7 @@ export type DeviceFolder = FileSystemDirectoryHandle & {
   requestPermission(options: {mode:"readwrite"}): Promise<PermissionState>;
   entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
 };
-export type SavedSettings = { provider: ProviderName; model: string; ollamaUrl: string; compatibleUrl: string; mode: "Build" | "Plan" };
+export type SavedSettings = { provider: ProviderName; providerLabel?: string; model: string; ollamaUrl: string; compatibleUrl: string; mode: "Build" | "Plan" };
 export type DeviceData = {
   version: 1; history: ChatSession[]; usage: UsageLedger; lastUsages: Record<string, LastUsage>;
   settings: SavedSettings; activeId: string; sources: Source[];
@@ -71,9 +72,10 @@ export function decodeData(value:unknown): DeviceData {
   });
   const settings:SavedSettings = {
     provider:Object.hasOwn(providerNames,d.settings.provider)?d.settings.provider:"ollama",
+    ...(d.settings.provider==="compatible"&&cleanProviderLabel(d.settings.providerLabel)?{providerLabel:cleanProviderLabel(d.settings.providerLabel)}:{}),
     model:string(d.settings.model),mode:d.settings.mode==="Plan"?"Plan":"Build",
     ollamaUrl:safeUrl(d.settings.ollamaUrl,"http://127.0.0.1:11434").replace(/\/$/,""),
-    compatibleUrl:safeUrl(d.settings.compatibleUrl,"http://127.0.0.1:1234/v1"),
+    compatibleUrl:d.settings.compatibleUrl===""?"":safeUrl(d.settings.compatibleUrl,"http://127.0.0.1:1234/v1"),
   };
   return {version:1,...(d.deletionProtected===true?{deletionProtected:true}:{}),history,usage:readUsage(d.usage),lastUsages:readLastUsages(d.lastUsages),settings,
     activeId:string(d.activeId),sources:sources(d.sources),

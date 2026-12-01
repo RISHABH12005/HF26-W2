@@ -63,6 +63,14 @@ class ToolsTests(unittest.TestCase):
             result=compatible({"baseUrl":"http://127.0.0.1:1234/v1","apiKey":""},"models")
             self.assertEqual(result["models"][0]["billing"],"local")
             self.assertTrue(mock.call_args.kwargs["local"])
+    def test_compatible_arbitrary_base_path(self):
+        with patch("tools.fetch_bytes", return_value=(b'{"data":[{"id":"model"}]}',"application/json")) as mock:
+            result=compatible({"baseUrl":"https://example.com/api/openai","apiKey":"test"},"models")
+            self.assertEqual(result["models"][0]["id"],"model")
+            self.assertEqual(mock.call_args.args[0],"https://example.com/api/openai/models")
+            self.assertEqual(mock.call_args.kwargs["headers"]["Authorization"],"Bearer test")
+        for url in ["http://example.com/v1","https://example.com/v1?key=x","https://user:pass@example.com/v1"]:
+            with self.assertRaises(ValueError): compatible({"baseUrl":url,"apiKey":"test"},"models")
     def test_native_ollama_chat_and_context(self):
         def fake(url, **kw):
             self.assertTrue(kw["local"])

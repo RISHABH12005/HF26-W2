@@ -40,7 +40,7 @@ export function readUsage(value: unknown): UsageLedger {
   const entries = Object.entries(candidate.models).filter(([key, entry]) => key.includes(":") && entry && Object.keys(emptyModelUsage()).every(field => validNumber(entry[field as keyof ModelUsage])));
   return { month: monthKey(), models: Object.fromEntries(entries) };
 }
-export function recordUsage(current: UsageLedger, provider: ProviderName, model: string, input: unknown, output: unknown, cost: unknown): UsageLedger {
+export function recordUsage(current: UsageLedger, provider: string, model: string, input: unknown, output: unknown, cost: unknown): UsageLedger {
   const base = current.month === monthKey() ? current : emptyUsage();
   const key = `${provider}:${model}`;
   const previous = base.models[key] || emptyModelUsage();
@@ -53,7 +53,7 @@ export function recordUsage(current: UsageLedger, provider: ProviderName, model:
     requests: previous.requests + 1,
   } } };
 }
-export function providerUsage(ledger: UsageLedger, provider: ProviderName, model?: string): ModelUsage {
+export function providerUsage(ledger: UsageLedger, provider: string, model?: string): ModelUsage {
   if (ledger.month !== monthKey()) return emptyModelUsage();
   if (model) return ledger.models[`${provider}:${model}`] || emptyModelUsage();
   return Object.entries(ledger.models).filter(([key]) => key.startsWith(`${provider}:`)).reduce((sum, [, usage]) => ({
@@ -79,3 +79,4 @@ export function readLastUsages(value: unknown): Record<string, LastUsage> {
     key.includes(":") && item && typeof item === "object" && !Array.isArray(item)
   ).map(([key, item]) => [key, lastUsage(item.input, item.output, item.context)]));
 }
+

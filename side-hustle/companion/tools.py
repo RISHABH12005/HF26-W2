@@ -254,8 +254,8 @@ def compatible(data, action, cancelled=None):
     base = str(data.get("baseUrl", "")).rstrip("/")
     u = urlsplit(base)
     local = u.hostname in {"localhost", "127.0.0.1", "::1"}
-    if u.query or u.fragment or u.username or u.password or not u.path.endswith("/v1"):
-        raise ValueError("Enter an OpenAI-compatible base URL ending in /v1.")
+    if not u.hostname or u.query or u.fragment or u.username or u.password or any(c.isspace() or c == "\\" for c in base) or u.scheme not in (("http", "https") if local else ("https",)):
+        raise ValueError("Enter an OpenAI-compatible API base URL (HTTPS or HTTP on localhost), without credentials or query parameters.")
     key = data.get("apiKey", "")
     if not isinstance(key, str) or len(key) > 4096 or "\r" in key or "\n" in key:
         raise ValueError("Invalid API key.")

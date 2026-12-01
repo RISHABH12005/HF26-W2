@@ -1,6 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download, CircleHelp } from "lucide-react";
 
+import { resolveApiProvider, cleanProviderLabel, compatibleEndpoint, customModels, customChat, providerUsageScope } from "./custom-provider";
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
 import { ToolsPanel } from "./ToolsPanel";
@@ -177,6 +178,7 @@ export default function App() {
   const hintTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   useEffect(()=>()=>{if(hintTimer.current)clearTimeout(hintTimer.current);},[]);
   const [provider, setProvider] = useState(false);
+  const [apiProviderName,setApiProviderName]=useState("");
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
   const [providerApiKey, setProviderApiKey] = useState("");
   const [ollamaUrl, setOllamaUrl] = useState(DEFAULT_OLLAMA_URL);
@@ -258,7 +260,7 @@ export default function App() {
   const matchingSlash = slashMatches(input);
   function snapshot(): DeviceData {
     const currentHistory = historyId && messages.length ? [{id:historyId,title:sessionTitle || "Untitled chat",updatedAt:Date.now(),messages}, ...history.filter(s=>s.id!==historyId)] : history;
-    return {version:1,...(deletionProtected?{deletionProtected:true}:{}),history:currentHistory,usage,lastUsages,settings:{provider:providerKind,model:model || preferredModel,ollamaUrl,compatibleUrl,mode:"Build"},activeId:historyId,sources,
+    return {version:1,...(deletionProtected?{deletionProtected:true}:{}),history:currentHistory,usage,lastUsages,settings:{provider:providerKind,...(providerKind==="compatible"&&cleanProviderLabel(apiProviderName)?{providerLabel:cleanProviderLabel(apiProviderName)}:{}),model:model || preferredModel,ollamaUrl,compatibleUrl,mode:"Build"},activeId:historyId,sources,
       sessionSources:{...sessionSources,...(historyId?{[historyId]:sources}:{})}};
   }
   snapshotRef.current = snapshot();
@@ -272,7 +274,7 @@ export default function App() {
     setDeletionProtected(data.deletionProtected===true);
     setExpandedFolders(new Set());setHistoryQuery("");setDeleteHistoryId("");setFileError("");setGenerationStatus("");
     resetConnection(); setProviderApiKey(""); setBridgeToken("");
-    setProviderKind(data.settings.provider); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
+    setProviderKind(data.settings.provider);setApiProviderName(data.settings.provider==="ollama"?"":data.settings.providerLabel||providerNames[data.settings.provider]); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
     setPreferredModel(data.settings.model);
     setHistory(data.history); setUsage(data.usage); setLastUsages(data.lastUsages); setSessionSources(data.sessionSources);
     const active=data.history.find(s=>s.id===data.activeId);
@@ -411,7 +413,7 @@ export default function App() {
     },e=>{
       if(generation===saveGeneration.current){setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
     });
-  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected]);
+  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,apiProviderName,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected]);
   useEffect(() => {
     if (["127.0.0.1", "localhost"].includes(window.location.hostname)) {
       fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(data => setLocalDevice(data.localDevice === true)).catch(() => {});
@@ -487,7 +489,20 @@ export default function App() {
     if (storageBusy || sending || connecting || value === providerKind) return;
     resetConnection();
     setProviderKind(value);
-    setProviderApiKey("");
+    setApiProviderName(value==="ollama"||value==="compatible"?"":providerNames[value]);
+    if(value==="compatible")setCompatibleUrl("");
+    setProviderApiKey("");setPreferredModel("");
+  }
+  function editProviderName(value:string){
+    if(storageBusy||sending||connecting)return;
+    resetConnection();
+    setApiProviderName(value);
+    setProviderKind(resolveApiProvider(value));
+    // A name change means switching destinations: never reuse another provider's key.
+    setProviderApiKey("");setCompatibleUrl("");setPreferredModel("");
+  }
+  function editProviderEndpoint(value:string){
+    resetConnection();setCompatibleUrl(value);setProviderApiKey("");setPreferredModel("");
   }
   async function connectProvider() {
     if(storageBusy)return;
@@ -511,8 +526,17 @@ export default function App() {
           setTransport("direct");
         }
       } else if (providerKind === "compatible") {
-        const data = await bridgeRequest("models", bridgeToken, {baseUrl: compatibleUrl, apiKey: providerApiKey.trim()});
-        foundModels = Array.isArray(data.models) ? data.models : [];
+        if(!cleanProviderLabel(apiProviderName))throw Error("Enter your provider name.");
+        const endpoint=compatibleEndpoint(compatibleUrl);
+        if(!endpoint.loopback&&!providerApiKey.trim())throw Error("Enter the API key for this endpoint.");
+        if(bridgeToken.trim()){
+          const data=await bridgeRequest("models",bridgeToken,{baseUrl:endpoint.base,apiKey:providerApiKey.trim()});
+          foundModels=Array.isArray(data.models)?data.models:[];
+          setTransport("companion");
+        }else{
+          foundModels=await customModels(endpoint.base,providerApiKey.trim());
+          setTransport("direct");
+        }
       } else {
         if (!providerApiKey.trim()) throw new Error("Enter your own API key first.");
         const response = await fetch("/api/models", {
@@ -530,7 +554,7 @@ export default function App() {
       setModel(current => foundModels.some(item => item.id === (current || preferredModel)) ? (current || preferredModel) : foundModels[0].id);
       setQuota(keyQuota);
       setProvider(true);
-      notify(`${providerNames[providerKind]} connected — choose your model`);
+      notify(`${providerDisplayName} connected — choose your model`);
     } catch (error) {
       resetConnection();
       setConnectionError(error instanceof Error ? error.message : "Could not connect to this provider.");
@@ -903,9 +927,9 @@ export default function App() {
         ? transport === "device" ? await deviceRequest("chat", {model, messages: conversation},fetch,signal)
         : await bridgeRequest("ollama/chat", bridgeToken, {baseUrl: ollamaUrl, model, messages: conversation},fetch,signal)
         : null;
-      const compatibleData = providerKind === "compatible" ? await bridgeRequest("chat", bridgeToken, {
-        baseUrl: compatibleUrl, apiKey: providerApiKey.trim(), model, messages: conversation
-      },fetch,signal) : null;
+      const compatibleData = providerKind === "compatible" ? transport==="companion"
+        ? await bridgeRequest("chat", bridgeToken, {baseUrl: compatibleEndpoint(compatibleUrl).base, apiKey: providerApiKey.trim(), model, messages: conversation},fetch,signal)
+        : await customChat(compatibleUrl,providerApiKey.trim(),model,conversation,fetch,signal) : null;
       const response = providerKind === "compatible" || nativeData ? null : providerKind === "ollama"
         ? await ollamaFetch(ollamaUrl, "/api/chat", {
           method: "POST", signal,
@@ -931,10 +955,10 @@ export default function App() {
       const inputTokens = providerKind === "ollama" ? data.prompt_eval_count : data.usage?.inputTokens;
       const outputTokens = providerKind === "ollama" ? data.eval_count : data.usage?.outputTokens;
       const cost = providerKind === "ollama" ? (models.find(item => item.id === model)?.billing === "local" ? 0 : null) : data.usage?.costUsd;
-      setUsage(current => recordUsage(current, providerKind, model, inputTokens, outputTokens, cost));
+      setUsage(current => recordUsage(current, usageScope, model, inputTokens, outputTokens, cost));
       const isLocalModel = providerKind === "ollama" && models.find(item => item.id === model)?.billing === "local";
       const context = isLocalModel ? transport === "direct" ? await ollamaRuntimeContext(ollamaUrl, model) : data.context_length : null;
-      setLastUsages(current => ({...current,[providerKind + ":" + model]:lastUsage(inputTokens, outputTokens, context)}));
+      setLastUsages(current => ({...current,[usageScope + ":" + model]:lastUsage(inputTokens, outputTokens, context)}));
       if (providerKind === "openrouter") setQuota(data.quota || null);
 
     } catch (err) {
@@ -953,12 +977,14 @@ export default function App() {
   const filteredHistory = searchHistory(history, historyQuery);
   const slashMenu = slashOpen && <SlashMenu matches={matchingSlash} activeIndex={slashIndex} choose={chooseSlash} highlight={setSlashIndex} />;
   const selectedModel = models.find(item => item.id === model);
-  const totals = providerUsage(usage, providerKind);
-  const selectedTotals = model ? providerUsage(usage, providerKind, model) : null;
+  const providerDisplayName=providerKind==="compatible"?cleanProviderLabel(apiProviderName)||"Custom API":providerNames[providerKind];
+  const usageScope=providerUsageScope(providerKind,apiProviderName,compatibleUrl);
+  const totals = providerUsage(usage, usageScope);
+  const selectedTotals = model ? providerUsage(usage, usageScope, model) : null;
   const local = providerKind === "ollama";
   const localUsage = selectedModel?.billing === "local";
   const tokenCount = totals.inputTokens + totals.outputTokens;
-  const last = lastUsages[providerKind + ":" + model];
+  const last = lastUsages[usageScope + ":" + model];
   const contextPercent = contextUsage(last);
   const selectedTokenCount = (selectedTotals?.inputTokens || 0) + (selectedTotals?.outputTokens || 0);
   const quotaPercent = quota?.limit != null && quota.remaining != null ? percentage(Math.max(0, quota.limit - quota.remaining), quota.limit) : null;
@@ -989,7 +1015,7 @@ export default function App() {
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
         {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
           <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span></div>
-          <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("openai");}}/>
+          <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("compatible");}}/>
           {local ? <>
             <div className="device-address"><div><strong>Ollama</strong><small>{localDevice ? "Local desktop mode · no browser CORS" : "Runs on this device · no API key required"}</small></div><code>{ollamaUrl}</code></div>
             <details className="provider-help connection-advanced" open={Boolean(connectionError) || undefined}><summary>Advanced connection</summary>
@@ -1000,19 +1026,17 @@ export default function App() {
               <button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Open companion setup</button>
             </details>
           </> : <>
-            <label>Provider<select disabled={connecting || sending} value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
-              <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="compatible">Custom OpenAI-compatible (local or API)</option>
-            </select></label>
+            <label>Provider name<input disabled={connecting||sending||storageBusy} value={apiProviderName} maxLength={100} autoComplete="off" onChange={event=>editProviderName(event.target.value)} placeholder="Enter any AI provider name"/></label>
             {providerKind === "compatible" && <>
-              <label>Server base URL<input disabled={connecting || sending} value={compatibleUrl} onChange={event => { resetConnection(); setCompatibleUrl(event.target.value); }} placeholder="http://127.0.0.1:1234/v1" /></label>
-              <label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion" /></label>
-              <button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Local companion setup</button>
+              <label>API base URL<input type="url" disabled={connecting||sending||storageBusy} value={compatibleUrl} onChange={event=>editProviderEndpoint(event.target.value)} placeholder="https://api.example.com/v1"/></label>
+              <p className="term-settings-note">Enter the provider’s OpenAI-compatible base URL (not the chat or models route). Your key is sent only to this endpoint or your optional local companion. HTTPS required for cloud APIs.</p>
+              <details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Local companion setup</button></details>
             </>}
             <label>API key{providerKind === "compatible" && " (optional for local servers)"}<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label>
             <p className="term-settings-note">Key is held in tab memory; never saved by this app.</p>
           </>}
           <div className="term-settings-actions">
-            <button type="button" className="term-settings-connect primary-connect" disabled={connecting || sending || (!local && providerKind !== "compatible" && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
+            <button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!local && (!apiProviderName.trim() || (providerKind==="compatible"?!compatibleUrl.trim():!providerApiKey.trim())))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
             {provider && <button type="button" disabled={sending || connecting} onClick={() => {resetConnection();setProviderApiKey("");notify("Disconnected");}}>Disconnect</button>}
           </div>
           {connectionError && <div className="connection-issue" role="alert"><strong>Couldn't connect</strong><p>{connectionError}</p></div>}
@@ -1034,7 +1058,7 @@ export default function App() {
           </div>}
           <button type="button" className="usage-preview" onClick={() => setSettingsTab("usage")}><span>Tokens used this month</span><strong>{tokenCount.toLocaleString()} <ChevronRight size={14}/></strong></button>
         </> : <>
-          <div className="connection-heading"><div><h2>Automatic usage</h2><p>Measured from model responses, updated after every chat.</p></div><span className="provider-status">{providerNames[providerKind]}</span></div>
+          <div className="connection-heading"><div><h2>Automatic usage</h2><p>Measured from model responses, updated after every chat.</p></div><span className="provider-status">{providerDisplayName}</span></div>
           <div className="usage-hero"><span>Total tokens · this month</span><strong>{tokenCount.toLocaleString()}</strong><small>{totals.requests.toLocaleString()} {totals.requests === 1 ? "request" : "requests"} on this site{totals.missingTokens > 0 ? " · Some responses did not report counts" : ""}</small></div>
           {tokenCount>0&&<div className="settings-usage-breakdown" role="img" aria-label={`Input tokens ${totals.inputTokens.toLocaleString()}, output tokens ${totals.outputTokens.toLocaleString()}`}><span style={{width:`${100*totals.inputTokens/tokenCount}%`}}/><span style={{width:`${100*totals.outputTokens/tokenCount}%`}}/></div>}
           <div className="usage-number-grid"><div><span>Input tokens</span><strong>{totals.inputTokens.toLocaleString()}</strong></div><div><span>Output tokens</span><strong>{totals.outputTokens.toLocaleString()}</strong></div></div>
