@@ -34,18 +34,21 @@ function database(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
   });
 }
-export async function rememberedFolder(): Promise<DeviceFolder | undefined> {
+export async function rememberedLocation(): Promise<{folder:DeviceFolder;encrypted:boolean}|undefined> {
   const db = await database();
   try { return await new Promise((resolve,reject)=>{
-    const req = db.transaction("location").objectStore("location").get("folder");
-    req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
+    const tx=db.transaction("location"), object=tx.objectStore("location");
+    const folder=object.get("folder"), encrypted=object.get("encrypted");
+    tx.oncomplete=()=>resolve(folder.result?{folder:folder.result,encrypted:encrypted.result===true}:undefined);
+    tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
   }); } finally { db.close(); }
 }
-export async function rememberFolder(folder: DeviceFolder) {
+export async function rememberFolder(folder: DeviceFolder,encrypted:boolean) {
   const db = await database();
   try { await new Promise<void>((resolve,reject)=>{
     const tx = db.transaction("location","readwrite");
     tx.objectStore("location").put(folder,"folder");
+    tx.objectStore("location").put(encrypted,"encrypted");
     tx.oncomplete=()=>resolve(); tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error);
   }); } finally {db.close();}
 }
@@ -97,7 +100,8 @@ export class DeviceStore {
   private storageKey:StorageKey|null=null;
   private queue:Promise<unknown>=Promise.resolve();
   readonly folder:DeviceFolder;
-  constructor(folder:DeviceFolder) {this.folder=folder;}
+  private readonly requireEncryption:boolean;
+  constructor(folder:DeviceFolder,requireEncryption=true) {this.folder=folder;this.requireEncryption=requireEncryption;}
   get encrypted(){return this.storageKey!==null;}
   async load(password?:string,requireEncrypted=false) {
     this.loaded=false;this.storageKey=null;
@@ -114,7 +118,7 @@ export class DeviceStore {
         if(requireEncrypted)throw Error("The encrypted file has changed. Nothing was overwritten.");
         data=decodeData(parsed);
       }
-    }else if(requireEncrypted)throw Error("The encrypted data file is missing. Nothing was overwritten.");
+    }else if(requireEncrypted)throw Error("The encrypted data file is missing. Restore it from a backup or choose another folder. Nothing was overwritten.");
     this.previous=raw;this.loaded=true;this.deletionProtected=data?.deletionProtected===true;
     return data;
   }
@@ -136,6 +140,7 @@ export class DeviceStore {
     const plain=JSON.stringify(safe,null,2);
     return this.enqueue(async()=>{
       await this.check();
+      if(this.requireEncryption&&!this.storageKey)throw Error("Set a password before saving local data.");
       const serialized=this.storageKey?await encryptStorage(plain,this.storageKey):plain;
       await this.check();
       if(this.previous!==serialized)await this.commit(serialized);
@@ -160,6 +165,7 @@ export class DeviceStore {
   destructive(task:()=>Promise<void>){
     return this.enqueue(async()=>{
       await this.check();
+      if(this.requireEncryption&&!this.storageKey)throw Error("Unlock encrypted data before changing the workspace.");
       if(this.deletionProtected)throw Error("Deletion protection is enabled in Storage.");
       await task();
     });

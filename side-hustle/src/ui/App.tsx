@@ -15,7 +15,7 @@ import { SettingsHeader, SettingsTabs, ProviderModeCards, SettingsModelPicker } 
 import { StorageSettings } from "./StorageSettings";
 import { PasswordRequiredError } from "./storage-crypto";
 import { ConversationScreen } from "./ConversationScreen";
-import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
+import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedLocation, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
 import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWorkspacePath, copyDestination} from "./workspace-files";
 import {captureDrop, selectedFiles, type ImportEntry} from "./workspace-import";
 import WorkspacePreview from "./WorkspacePreview";
@@ -241,6 +241,9 @@ export default function App() {
   const [store, setStore] = useState<DeviceStore|null>(null);
   const [pendingFolder, setPendingFolder] = useState<DeviceFolder|null>(null);
   const [lockedFolder,setLockedFolder]=useState<DeviceFolder|null>(null);
+  const [setupFolder,setSetupFolder]=useState<DeviceFolder|null>(null);
+  const encryptionSetup=useRef<{target:DeviceStore;data:DeviceData;migrateLegacy:boolean;existing:boolean}|null>(null);
+  const rememberedEncrypted=useRef(false);
   const [deletionProtected,setDeletionProtected]=useState(false);
   const [encryptedStorage,setEncryptedStorage]=useState(false);
   const [storageBusy, setStorageBusy] = useState(true);
@@ -249,7 +252,7 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState("Not saved");
   const [sessionSources, setSessionSources] = useState<Record<string, Source[]>>({});
   const [preferredModel, setPreferredModel] = useState("");
-  const storageReady = !!store && !storageBusy && !saveFailed;
+  const storageReady = !!store && encryptedStorage && !storageBusy && !saveFailed;
   const storageControlsBusy=storageBusy||sending||connecting||stopping||workspaceBusy;
   const snapshotRef = useRef<DeviceData|null>(null);
   const saveGeneration = useRef(0);
@@ -289,27 +292,41 @@ export default function App() {
       return {...data,history:h?readHistory(JSON.parse(h)):data.history,usage:u?readUsage(JSON.parse(u)):data.usage,lastUsages:l?readLastUsages(JSON.parse(l)):data.lastUsages};
     } catch { throw Error("Existing browser data could not be migrated. Your original browser data has been retained."); }
   }
-  async function activateFolder(folder:DeviceFolder, initial:DeviceData, migrate:boolean, password?:string) {
-    const target=new DeviceStore(folder);
-    let existing:DeviceData|null;
-    try{existing=await target.load(password,password!==undefined);}
-    catch(e){
-      if(!(e instanceof PasswordRequiredError))throw e;
-      if(!store)await rememberFolder(folder);
-      setLockedFolder(folder);setPendingFolder(null);setStorageError("");openStorage();return false;
-    }
-    const data=existing || decodeData(migrate?legacyData(initial):initial);
-    if (!existing) await target.save(data);
-    await rememberFolder(folder);
+  async function finishFolder(target:DeviceStore,data:DeviceData,removeLegacy:boolean) {
+    if(!target.encrypted)throw Error("Local data must be encrypted before use.");
+    let remembered=true;
+    try{await rememberFolder(target.folder,true);}
+    catch{remembered=false;}
+    rememberedEncrypted.current=true;
     ++saveGeneration.current;
-    applyData(data);
-    setStore(target);setEncryptedStorage(target.encrypted);setLockedFolder(null); setPendingFolder(null); setStorageError(""); setSaveFailed(false); setSaveStatus(target.encrypted?"Encrypted · saved to device":"Saved to device");
-    setHistoryHydrated(true); setUsageHydrated(true);
-    // Remove only after a successful migration into an empty folder.
-    if (!existing && migrate) {
-      try { for(const key of [HISTORY_KEY,"side-hustle-usage-v2","side-hustle-last-usage-v1"]) localStorage.removeItem(key); } catch {}
+    applyData(data);encryptionSetup.current=null;setSetupFolder(null);
+    setStore(target);setEncryptedStorage(true);setLockedFolder(null);setPendingFolder(null);
+    setStorageError(remembered?"":"Encrypted data is saved, but the browser could not remember this folder. Re-select it after reopening.");
+    setSaveFailed(false);setSaveStatus("Encrypted · saved to device");
+    setHistoryHydrated(true);setUsageHydrated(true);
+    if(removeLegacy&&remembered){
+      try{for(const key of [HISTORY_KEY,"side-hustle-usage-v2","side-hustle-last-usage-v1"])localStorage.removeItem(key);}catch{}
     }
     return true;
+  }
+  async function activateFolder(folder:DeviceFolder, initial:DeviceData, migrate:boolean, password?:string, expectedEncrypted=false) {
+    const target=new DeviceStore(folder);
+    let existing:DeviceData|null;
+    try{existing=await target.load(password,password!==undefined||expectedEncrypted);}
+    catch(e){
+      if(!(e instanceof PasswordRequiredError))throw e;
+      if(!store){await rememberFolder(folder,true);rememberedEncrypted.current=true;}
+      encryptionSetup.current=null;setSetupFolder(null);
+      setLockedFolder(folder);setPendingFolder(null);setStorageError("");openStorage();return false;
+    }
+    if(target.encrypted&&existing)return await finishFolder(target,existing,false);
+    // Never create a plaintext JSON or expose the old chat before password setup.
+    const data=decodeData({... (existing || (migrate?legacyData(initial):initial)),deletionProtected:true});
+    await rememberFolder(folder,false);
+    rememberedEncrypted.current=false;
+    encryptionSetup.current={target,data,migrateLegacy:!existing&&migrate,existing:!!existing};
+    setSetupFolder(folder);setLockedFolder(null);setPendingFolder(null);setStorageError("");
+    openStorage();return false;
   }
   useEffect(()=>{
     if(opening.current) return;
@@ -317,10 +334,11 @@ export default function App() {
     void (async()=>{
       try {
         if (!supported()) throw Error("Use desktop Chrome or Edge to choose a local folder.");
-        const folder=await rememberedFolder();
-        if(folder){
+        const location=await rememberedLocation();
+        if(location){
+          const {folder,encrypted}=location;rememberedEncrypted.current=encrypted;
           setPendingFolder(folder);
-          if(await permitted(folder)==="granted") { await activateFolder(folder,snapshotRef.current!,true); return; }
+          if(await permitted(folder)==="granted") { await activateFolder(folder,snapshotRef.current!,true,undefined,encrypted); return; }
         }
       } catch (e) {setStorageError(e instanceof Error?e.message:"Unable to open local storage.");}
       finally {setStorageBusy(false);}
@@ -336,7 +354,9 @@ export default function App() {
       if(resume && await requestAccess(folder)!=="granted") throw Error("Folder access was not granted.");
       if(!await fileSaves.flush()){setStorageError("Could not autosave workspace edits. Existing storage location was kept.");return;}
       await store?.flush();
-      await activateFolder(folder,initial,!store);
+      const location=await rememberedLocation();
+      const expected=!!location?.encrypted&&await folder.isSameEntry(location.folder);
+      await activateFolder(folder,initial,!store,undefined,expected||(resume&&rememberedEncrypted.current));
     } catch(e) {
       if(!(e instanceof Error && e.name==="AbortError")) setStorageError(e instanceof Error?e.message:"Unable to access folder.");
     } finally {setStorageBusy(false);}
@@ -352,11 +372,12 @@ export default function App() {
     finally{setStorageBusy(false);}
   }
   async function encryptLocalStorage(password:string) {
-    if(!store||storageControlsBusy||saveFailed||encryptedStorage)return false;
+    const setup=encryptionSetup.current;
+    if(!setup||storageControlsBusy)return false;
     setStorageBusy(true);setStorageError("");
     try{
-      await store.enableEncryption(snapshotRef.current!,password);
-      setEncryptedStorage(true);setSaveStatus("Encrypted · saved to device");
+      await setup.target.enableEncryption(setup.data,password);
+      await finishFolder(setup.target,setup.data,setup.migrateLegacy);
       notify("Password encryption enabled");return true;
     }catch(e){setStorageError(e instanceof Error?e.message:"Unable to encrypt data.");return false;}
     finally{setStorageBusy(false);}
@@ -405,7 +426,7 @@ export default function App() {
     setSessionSources(current=>({...current,[historyId]:sources}));
   },[historyHydrated,historyId,messages,sessionTitle,sources]);
   useEffect(()=>{
-    if(!store || storageBusy || saveFailed || !usageHydrated) return;
+    if(!store || !encryptedStorage || storageBusy || saveFailed || !usageHydrated) return;
     const generation=++saveGeneration.current;
     setSaveStatus("Saving…");
     void store.save(decodeData(snapshotRef.current!)).then(()=>{
@@ -413,7 +434,7 @@ export default function App() {
     },e=>{
       if(generation===saveGeneration.current){setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
     });
-  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,apiProviderName,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected]);
+  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,apiProviderName,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected,encryptedStorage]);
   useEffect(() => {
     if (["127.0.0.1", "localhost"].includes(window.location.hostname)) {
       fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(data => setLocalDevice(data.localDevice === true)).catch(() => {});
@@ -1004,7 +1025,7 @@ export default function App() {
   return <div className="terminal-app">
     {!palette && <button type="button" className="app-help-trigger" onClick={()=>runCommand("help")} title="Help & shortcuts (Alt+7)" aria-label="Help and shortcuts"><CircleHelp size={20} aria-hidden="true"/></button>}
     <main className="term-main">
-      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
+      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget && !storageBusy) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
       {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
@@ -1013,7 +1034,7 @@ export default function App() {
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} archiveFile={async file=>{if(!store || !storageReady) throw Error("Choose your local storage folder first.");await archiveAttachment(store.folder,file);}} />}
       {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={tab=>{if(!storageBusy)setSettingsTab(tab);}}/>
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
-        {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
+        {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} setupName={setupFolder?.name} migrating={encryptionSetup.current?.existing===true} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
           <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span></div>
           <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("compatible");}}/>
           {local ? <>

@@ -88,15 +88,27 @@ test("storage UI shows deletion protection, password encryption, and locked stat
   new Function("require","module","exports",out.code)(require,module,module.exports);
   const {StorageSettings}=module.exports;
   const props={folderName:"Code",ready:true,busy:false,opening:false,saveFailed:false,status:"Saved to device",supported:true,error:"",encrypted:false,protectedFromDeletion:true};
-  const normal=renderToStaticMarkup(createElement(StorageSettings,props));
-  assert.match(normal,/Set password/);
-  assert.match(normal,/role="switch" aria-checked="true"/);
+  const normal=renderToStaticMarkup(createElement(StorageSettings,{...props,folderName:undefined,setupName:"Code",migrating:true,ready:false}));
+  assert.match(normal,/Encrypt existing data/);
+  assert.match(normal,/Confirm password/);
+  assert.doesNotMatch(normal,/role="switch"/);
   assert.match(normal,/Windows File Explorer/);
   const encrypted=renderToStaticMarkup(createElement(StorageSettings,{...props,encrypted:true}));
+  assert.match(encrypted,/role="switch" aria-checked="true"/);
   assert.match(encrypted,/Lock now/);
   assert.match(encrypted,/AES-256-GCM/);
   const locked=renderToStaticMarkup(createElement(StorageSettings,{...props,folderName:undefined,lockedName:"Code",ready:false}));
   assert.match(locked,/Unlock Code/);
   assert.match(locked,/type="password"/);
   assert.doesNotMatch(locked,/role="switch"/);
+});
+
+test("app never activates an unencrypted folder or autosaves before password setup",()=>{
+  const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+  assert.match(app,/const storageReady = !!store && encryptedStorage/);
+  assert.match(app,/if\(!target.encrypted\)throw Error/);
+  assert.match(app,/await setup.target.enableEncryption\(setup.data,password\)/);
+  assert.match(app,/encryptionSetup.current=\{target,data,migrateLegacy/);
+  assert.doesNotMatch(app,/if \(!existing\) await target.save/);
+  assert.match(app,/target.load\(password,password!==undefined\|\|expectedEncrypted\)/);
 });

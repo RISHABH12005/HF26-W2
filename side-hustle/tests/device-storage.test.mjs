@@ -39,7 +39,7 @@ test("disk history retains full messages and sources and strips credential field
   assert.ok(!JSON.stringify(result).includes("secret"));
 });
 test("save to disk, reopen, and reject a competing writer",async()=>{
-  const folder=new Dir(), a=new DeviceStore(folder), b=new DeviceStore(folder);
+  const folder=new Dir(), a=new DeviceStore(folder,false), b=new DeviceStore(folder,false);
   assert.equal(await a.load(),null);
   await a.save(data());
   assert.deepEqual(await b.load(),data());
@@ -163,7 +163,7 @@ test("autosave checks the previous on-disk value before replacing text",async()=
 const password="correct horse battery staple";
 const dataFile="side-hustle-data.json";
 test("encrypt existing JSON in place, preserve data and use fresh IV for every save",async()=>{
-  const folder=new Dir(),store=new DeviceStore(folder);
+  const folder=new Dir(),store=new DeviceStore(folder,false);
   await store.load();await store.save(data());
   await store.enableEncryption(data(),password);
   assert.equal(store.encrypted,true);
@@ -199,7 +199,7 @@ test("locked and incorrect-password stores cannot overwrite encrypted data",asyn
   assert.equal(await file.value.text(),JSON.stringify(bad));
 });
 test("failed encryption and missing encrypted data do not overwrite existing storage",async()=>{
-  const folder=new Dir(),store=new DeviceStore(folder);
+  const folder=new Dir(),store=new DeviceStore(folder,false);
   await store.load();await store.save(data());
   const file=await folder.getFileHandle(dataFile),original=await file.value.text();
   await assert.rejects(store.enableEncryption(data(),"short"),/12–1024/);
@@ -215,7 +215,7 @@ test("failed encryption and missing encrypted data do not overwrite existing sto
   await assert.rejects(missing.save(data()),/Unlock or open/);
 });
 test("deletion protection persists and blocks operations including stale tabs",async()=>{
-  const folder=new Dir(),a=new DeviceStore(folder),b=new DeviceStore(folder);
+  const folder=new Dir(),a=new DeviceStore(folder,false),b=new DeviceStore(folder,false);
   await a.load();await a.save(data());
   await b.load();
   const protectedData={...data(),deletionProtected:true};
@@ -233,7 +233,7 @@ test("deletion protection persists and blocks operations including stale tabs",a
 });
 
 test("custom provider name and URL survive local storage without saving credentials",async()=>{
-  const folder=new Dir(),store=new DeviceStore(folder);
+  const folder=new Dir(),store=new DeviceStore(folder,false);
   const d=data();d.settings.provider="compatible";d.settings.providerLabel="My provider";d.settings.compatibleUrl="https://example.com/openai/v1";d.settings.apiKey="unsaved key";
   await store.load();await store.save(d);
   const reopened=await new DeviceStore(folder).load();
@@ -241,4 +241,38 @@ test("custom provider name and URL survive local storage without saving credenti
   assert.equal(reopened.settings.providerLabel,"My provider");
   assert.equal(reopened.settings.compatibleUrl,"https://example.com/openai/v1");
   assert.ok(!JSON.stringify(reopened).includes("unsaved key"));
+});
+
+test("password is mandatory for all new storage writes and destructive operations",async()=>{
+  const folder=new Dir(),store=new DeviceStore(folder);
+  await store.load();
+  await assert.rejects(store.save(data()),/Set a password/);
+  assert.equal(folder.children.has(dataFile),false);
+  await assert.rejects(store.destructive(async()=>assert.fail("must remain locked")),/Unlock encrypted data/);
+  const protectedData={...data(),deletionProtected:true};
+  await store.enableEncryption(protectedData,password);
+  const original=await (await folder.getFileHandle(dataFile)).value.text();
+  assert.equal(JSON.parse(original).format,"my-ai-encrypted-v1");
+  assert.doesNotMatch(original,/hello/);
+  assert.deepEqual(await new DeviceStore(folder).load(password,true),protectedData);
+});
+
+test("migration keeps old JSON intact until password encryption succeeds, never overwrites changed files",async()=>{
+  const folder=new Dir(),legacy=new DeviceStore(folder,false);
+  await legacy.load();await legacy.save(data());
+  const file=await folder.getFileHandle(dataFile),original=await file.value.text();
+  const migrated=new DeviceStore(folder);
+  const old=await migrated.load();
+  assert.deepEqual(old,data());
+  await assert.rejects(migrated.save(old),/Set a password/);
+  await assert.rejects(migrated.enableEncryption(old,"short"),/12–1024/);
+  assert.equal(await file.value.text(),original);
+  const external=data();external.history[0].title="External change";
+  await legacy.save(external);
+  await assert.rejects(migrated.enableEncryption(old,password),/changed outside/);
+  assert.deepEqual(await new DeviceStore(folder).load(),external);
+  const fresh=new DeviceStore(folder);
+  const latest=await fresh.load();
+  await fresh.enableEncryption(latest,password);
+  assert.deepEqual(await new DeviceStore(folder).load(password,true),external);
 });
