@@ -1,0 +1,108 @@
+name: Track Vercel deployments
+
+on:
+  push:
+    branches: ['**']
+  repository_dispatch:
+    types:
+      - vercel.deployment.success
+      - vercel.deployment.error
+      - vercel.deployment.failed
+      - vercel.deployment.promoted
+      - vercel.deployment.ready
+
+permissions:
+  contents: read
+  statuses: read
+  deployments: write
+
+concurrency:
+  group: vercel-deployment-${{ github.event.client_payload.git.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PROJECT_ID: prj_BAGkCehEfsyGI8SwlLJKZ6MRefOD
+      VERCEL_INSPECTOR: https://vercel.com/rishabhs-projects-b1721277/side-hustle/
+      PRODUCTION_URL: https://side-hustle-tau.vercel.app
+    steps:
+      - name: Record verified Vercel result in GitHub
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, time
+          from urllib.parse import urlparse
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base = f"repos/{repo}"
+          def api(path, method="GET", body=None):
+              args = ["gh", "api", "--method", method, f"{base}/{path}"]
+              if body is not None:
+                  args += ["--input", "-"]
+              result = subprocess.run(args, input=json.dumps(body) if body is not None else None,
+                                      text=True, capture_output=True, check=True)
+              return json.loads(result.stdout) if result.stdout else None
+
+          url = ""
+          log = ""
+          if os.environ["GITHUB_EVENT_NAME"] == "repository_dispatch":
+              p = event.get("client_payload", {})
+              if p.get("project", {}).get("id") != os.environ["PROJECT_ID"]:
+                  raise SystemExit("Ignoring other Vercel projects")
+              sha = p.get("git", {}).get("sha")
+              env = p.get("environment")
+              action = event.get("action", "")
+              if env not in ("production", "preview") or not sha:
+                  raise SystemExit("Ignoring unsupported deployment")
+              if action.endswith(".ready") and env == "production":
+                  raise SystemExit("Waiting for production promotion")
+              state = "success" if action.endswith((".success", ".promoted", ".ready")) else "failure"
+              url = p.get("url", "")
+              if urlparse(url).scheme != "https" or not (urlparse(url).hostname or "").endswith(".vercel.app"):
+                  url = ""
+          else:
+              sha = os.environ["GITHUB_SHA"]
+              env = "production" if os.environ["GITHUB_REF_NAME"] == "main" else "preview"
+              # The Git integration performs the actual deployment; wait for its commit status.
+              for attempt in range(24):
+                  statuses = api(f"commits/{sha}/status").get("statuses", [])
+                  status = next((s for s in statuses if s.get("context") == "Vercel"
+                                 and (s.get("target_url") or "").startswith(os.environ["VERCEL_INSPECTOR"])), None)
+                  if status and status.get("state") in ("success", "failure", "error"):
+                      state = "success" if status["state"] == "success" else "failure"
+                      log = status["target_url"]
+                      if state == "success" and env == "production":
+                          url = os.environ["PRODUCTION_URL"]
+                      break
+                  time.sleep(10)
+              else:
+                  raise SystemExit("No completed Vercel status; no deployment record created.")
+
+          # Respect records already created by the native Vercel integration.
+          name = env.capitalize()
+          records = api(f"deployments?sha={sha}&environment={name}&per_page=100")
+          if any(d.get("task") != "vercel-sync" for d in records):
+              raise SystemExit("Native deployment record already exists.")
+          existing = next((d for d in records if d.get("task") == "vercel-sync"), None)
+          if existing:
+              deployment = existing
+          else:
+              deployment = api("deployments", "POST", {
+                  "ref": sha, "task": "vercel-sync", "environment": name,
+                  "auto_merge": False, "required_contexts": [],
+                  "production_environment": env == "production",
+                  "transient_environment": env == "preview",
+                  "description": "Vercel deployment tracked from Git"
+              })
+          status_body = {"state": state, "description": f"Vercel deployment {state}"}
+          if url and state == "success":
+              status_body["environment_url"] = url
+          if log:
+              status_body["log_url"] = log
+          api(f"deployments/{deployment['id']}/statuses", "POST", status_body)
+          print(f"Recorded {name}: {state} for {sha}")
+          PY
