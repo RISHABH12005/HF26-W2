@@ -595,30 +595,36 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .welcome-hero .term-subtitle {font-size:clamp(14px,2vw,17px);line-height:1.5;margin:0;color:#a4a7b0}
 .welcome-composer {border:1px solid #3a3a43;border-radius:18px;overflow:hidden;background:linear-gradient(145deg,#1b1c23,#14151b);box-shadow:0 20px 70px #0005}
 .welcome-composer:focus-within {border-color:#9f6c54;box-shadow:0 0 0 3px #e9a47e0c,0 20px 70px #0006}
-.welcome-composer textarea {min-height:112px;max-height:210px;resize:vertical;padding:21px 21px 12px;color:#ececf0;font:16px/1.55 Inter,sans-serif;outline:none}
+.welcome-composer textarea {min-height:112px;max-height:min(320px,40dvh);resize:vertical;padding:21px 21px 12px;color:#ececf0;font:16px/1.55 Inter,sans-serif;outline:none}
 .welcome-composer textarea::placeholder {color:#92949e}
-.welcome-controls {min-height:60px;padding:9px 11px 11px;gap:8px}
-.welcome-control {display:flex;align-items:center;gap:7px;height:38px;min-width:0;padding:0 10px;border:1px solid transparent;border-radius:8px;background:transparent;font-size:13px;color:#bfc1c9;transition:background .16s ease,border-color .16s ease,color .16s ease}
+/* Expand with the draft, and scroll only once the composer reaches its limit. */
+@supports (field-sizing:content) {
+  .welcome-composer textarea {field-sizing:content;resize:none}
+}
+.welcome-composer textarea {scrollbar-width:thin;scrollbar-color:#55525b transparent;caret-color:var(--accent)}
+.welcome-composer textarea::-webkit-scrollbar {display:block;width:6px}
+.welcome-composer textarea::-webkit-scrollbar-thumb {background:#55525b;border-radius:6px}
+.welcome-controls {min-height:60px;padding:9px 11px 11px;gap:8px;border-top:1px solid #ffffff09;background:#10111640}
+.welcome-control {display:flex;align-items:center;gap:7px;height:38px;min-width:0;padding:0 10px;border:1px solid #3d3c45;border-radius:9px;background:#202128;font-size:13px;color:#d2d3da;transition:background .16s ease,border-color .16s ease,color .16s ease}
 .welcome-control svg {flex-shrink:0;color:#989ba7}
-.welcome-control .term-agent-dot {flex-shrink:0}
+.welcome-control {position:relative;cursor:pointer;white-space:nowrap}
+.welcome-control select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit;color-scheme:dark}
+.welcome-control select:disabled {cursor:default}
+.welcome-control:has(select:disabled) {opacity:.55;cursor:default}
+.welcome-control:focus-within {outline:2px solid var(--accent);outline-offset:3px}
+.welcome-mode.is-build {color:#f0b69a;background:#342720;border-color:#6c4b3b}
+.welcome-mode.is-build svg {color:#f0b69a}
+.welcome-mode.is-plan {color:#b4c6ee;background:#242d41;border-color:#485b80}
+.welcome-mode.is-plan svg {color:#b4c6ee}
+.welcome-model.is-connected>svg:first-child {color:#8fc7ad}
+.welcome-control:active:not(:disabled),.welcome-command:active:not(:disabled){transform:scale(.97)}
 .welcome-control:hover:not(:disabled),.welcome-command:hover:not(:disabled) {background:#29272e;border-color:#45414a;color:#f3c0a2}
-.welcome-model {max-width:min(58%,440px)}
+.welcome-model {max-width:min(58%,440px);overflow:hidden}
 .welcome-model>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .welcome-control-spacer {flex:1;min-width:0}
 .welcome-command {width:38px;height:38px;display:grid;place-items:center;flex-shrink:0;border:1px solid transparent;border-radius:8px;background:transparent;color:#b8bac5;transition:background .16s ease,border-color .16s ease,color .16s ease}
 .welcome-controls button[type=submit] {width:42px;height:42px;margin-left:0;border-radius:11px}
 .welcome-controls button[type=submit]:disabled {opacity:.62;background:#33343c;color:#9395a0;border-color:#41424c}
-.welcome-starters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
-.welcome-starter {display:flex;align-items:center;gap:10px;min-width:0;min-height:69px;text-align:left;padding:11px 10px;border:1px solid #2d3038;border-radius:12px;background:#16171d;color:#d4d5db;transition:transform .18s ease,background .18s ease,border-color .18s ease}
-.welcome-starter:hover:not(:disabled) {transform:translateY(-2px);background:#201e23;border-color:#75503d}
-.welcome-starter:active:not(:disabled) {transform:translateY(0)}
-.welcome-starter:disabled {opacity:.55;cursor:default}
-.welcome-starter-icon {width:34px;height:34px;display:grid;place-items:center;flex-shrink:0;background:#282228;color:#e9a47e;border:1px solid #45333a;border-radius:9px}
-.welcome-starter-text {display:grid;flex:1;min-width:0;gap:5px}
-.welcome-starter-text strong {font-size:13px;font-weight:600;color:#e2e3e8;line-height:1.25}
-.welcome-starter-text small {font-size:11px;line-height:1.35;color:#9c9fa9}
-.welcome-starter-arrow {color:#747781;flex-shrink:0}
-.welcome-starter:hover .welcome-starter-arrow {color:var(--accent)}
 .welcome-redesigned .term-provider-note {margin-top:0}
 .welcome-sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:650px){
@@ -632,11 +638,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .welcome-model {max-width:49%}
   .welcome-command {width:30px}
   .welcome-controls button[type=submit] {width:38px;height:38px}
-  .welcome-starters {grid-template-columns:1fr;gap:6px}
-  .welcome-starter {min-height:48px;padding:6px 10px;gap:9px}
-  .welcome-starter-text {display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px}
-  .welcome-starter-icon {width:30px;height:30px}
-  .welcome-starter-text small {font-size:11px}
 }
 @media(max-height:540px){
   .welcome-redesigned {padding-top:12px;padding-bottom:12px;gap:11px}
@@ -646,8 +647,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .welcome-hero .term-logo {font-size:37px}
 }
 @media(prefers-reduced-motion:reduce){
-  .welcome-mark,.welcome-starter,.welcome-control,.welcome-command{transition:none}
-  .welcome-mark:hover,.welcome-starter:hover:not(:disabled){transform:none}
+  .welcome-mark,.welcome-control,.welcome-command{transition:none}
+  .welcome-mark:hover,.welcome-control:active,.welcome-command:active{transform:none}
 }
 /* Keep the full composer accessible when slash commands make the home taller. */
-.welcome-redesigned>.welcome-hero,.welcome-redesigned>.welcome-composer,.welcome-redesigned>.welcome-starters,.welcome-redesigned>.term-provider-note{flex-shrink:0}
+.welcome-redesigned>.welcome-hero,.welcome-redesigned>.welcome-composer,.welcome-redesigned>.term-provider-note{flex-shrink:0}
