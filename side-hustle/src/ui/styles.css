@@ -205,9 +205,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .term-palette-list small { color: #92939b; font-size: 13px; }
 .term-palette-list>button>svg:last-child { color: #999aa2; }
 .term-palette-empty { padding: 16px; color: #92939b; font-size: 14px; text-align: center; }
-.term-palette-bottom { display: flex; min-height: 42px; flex: 0 0 42px; align-items: center; gap: 14px; padding: 0 12px; border-top: 1px solid #2b2c33; background: #141519; color: #999aa2; font-size: 12px; }
-.term-palette-bottom span { display: flex; align-items: center; gap: 5px; }
-.term-palette-bottom kbd { padding: 2px 4px; border: 1px solid #3a3b42; border-radius: 4px; background: #202127; color: #d0d1d6; font: 12px 'DM Mono', monospace; }
 .term-settings { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 17px; color: #bcbcc3; font-size: 14px; }
 .term-settings>svg { color: var(--accent); }
 .term-settings strong { color: #f0f0f2; font-size: 15px; font-weight: 600; }
@@ -820,3 +817,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
  .settings-provider-modes{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){.settings-nav button,.settings-provider-modes button,.settings .compact-settings input,.settings .compact-settings select{transition:none}}
+
+/* Local storage and privacy: compact, actionable cards. */
+.storage-card{display:grid;gap:11px;padding:13px;border:1px solid #36363e;border-radius:11px;background:#121318;min-width:0}
+.storage-card-head{display:flex;align-items:center;gap:10px;min-width:0}
+.storage-card-head>div{display:grid;gap:4px;flex:1;min-width:0}
+.storage-card-head strong{font-size:14px;overflow-wrap:anywhere;color:#e9e9ed}
+.storage-card small,.storage-password-form small{color:#a7a8b2;font-size:12px;line-height:1.5}
+.storage-card-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:#30251f;border:1px solid #634838;color:#e9ac8b;flex-shrink:0}
+.storage-card-icon.secure{background:#192b24;border-color:#42654f;color:#9bdbb5}
+.storage-check{color:#96cbb1;flex-shrink:0}
+.storage-badge{color:#a9a9b0;border:1px solid #3d3e47;background:#212229;border-radius:20px;padding:4px 8px;font-size:11px}
+.storage-badge.secure{border-color:#42654f;color:#9bdbb5;background:#192b24}
+.storage-switch{position:relative;display:block;width:42px;height:24px;flex:0 0 42px;border:1px solid #53545e;background:#30313a;border-radius:20px;padding:2px;transition:background .2s,border-color .2s}
+.storage-switch>span{display:block;width:18px;height:18px;background:#b1b2bd;border-radius:50%;transition:transform .2s}
+.storage-switch[aria-checked=true]{background:#315c47;border-color:#639d7a}
+.storage-switch[aria-checked=true]>span{transform:translateX(17px);background:#c4ecd4}
+.storage-switch:disabled{opacity:.5}
+.storage-lock-button{display:flex;justify-content:center;align-items:center;gap:7px;min-height:36px;border:1px solid #654b3f;border-radius:8px;background:#2b231f;color:#f2bd9f;font-size:13px}
+.storage-lock-button:not(:disabled):hover{background:#3b2d25;border-color:#af7c5e}
+.storage-lock-button:disabled{opacity:.45}
+.storage-password-form{display:grid;gap:10px}
+.storage-password-form .storage-text-button{justify-self:start;padding:2px 0;border:0;background:none;color:#efb896;font-size:12px}
+.storage-password-form .storage-password-error{color:#f1a399}
+.storage-details summary{display:flex;align-items:center;gap:7px}
+.storage-file-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #2d2d34;color:#dea989}
+.storage-file-row>span{display:grid;gap:3px;min-width:0;color:#dadbe0}
+.storage-file-row small{color:#9da0ab;font-size:12px}
+@media(max-width:540px){.storage-card{padding:11px}.storage-card-icon{width:34px;height:34px}.storage-card-head{gap:8px}}
+@media(prefers-reduced-motion:reduce){.storage-switch,.storage-switch>span{transition:none}}

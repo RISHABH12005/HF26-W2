@@ -61,7 +61,7 @@ test("search only filters discovered models and preserves an unmatched selection
 });
 test("settings usage visualization is based on real counts and navigation stays outside scroll pane",()=>{
   const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
-  assert.match(app,/<SettingsTabs active=\{settingsTab\} tokenCount=\{tokenCount\} onChange=\{setSettingsTab\}\/>\s*<div className="term-settings compact-settings"/);
+  assert.match(app,/<SettingsTabs active=\{settingsTab\} tokenCount=\{tokenCount\} onChange=\{tab=>\{if\(!storageBusy\)setSettingsTab\(tab\);\}\}\/>\s*<div className="term-settings compact-settings"/);
   assert.match(app,/100\*totals.inputTokens\/tokenCount/);
   assert.match(app,/100\*totals.outputTokens\/tokenCount/);
   assert.match(app,/No percentage will be invented/);
@@ -74,4 +74,29 @@ test("usage settings rely on the tabs rather than a redundant back button",()=>{
   const buttons=all(nav).filter(x=>x.type==="button");
   assert.equal(buttons.length,3);
   assert.deepEqual(buttons.map(x=>x.props["aria-selected"]),[false,false,true]);
+});
+
+test("shortcut footer is removed from all palettes; shortcuts still appear in Help",()=>{
+  const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+  assert.doesNotMatch(app,/term-palette-bottom/);
+  assert.match(app,/helpSections.map/);
+});
+test("storage UI shows deletion protection, password encryption, and locked state",()=>{
+  const src=readFileSync(new URL("../src/ui/StorageSettings.tsx",import.meta.url),"utf8");
+  const out=transformSync(src,{loader:"tsx",jsx:"automatic",format:"cjs"});
+  const module={exports:{}};
+  new Function("require","module","exports",out.code)(require,module,module.exports);
+  const {StorageSettings}=module.exports;
+  const props={folderName:"Code",ready:true,busy:false,opening:false,saveFailed:false,status:"Saved to device",supported:true,error:"",encrypted:false,protectedFromDeletion:true};
+  const normal=renderToStaticMarkup(createElement(StorageSettings,props));
+  assert.match(normal,/Set password/);
+  assert.match(normal,/role="switch" aria-checked="true"/);
+  assert.match(normal,/Windows File Explorer/);
+  const encrypted=renderToStaticMarkup(createElement(StorageSettings,{...props,encrypted:true}));
+  assert.match(encrypted,/Lock now/);
+  assert.match(encrypted,/AES-256-GCM/);
+  const locked=renderToStaticMarkup(createElement(StorageSettings,{...props,folderName:undefined,lockedName:"Code",ready:false}));
+  assert.match(locked,/Unlock Code/);
+  assert.match(locked,/type="password"/);
+  assert.doesNotMatch(locked,/role="switch"/);
 });

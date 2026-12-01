@@ -14,11 +14,12 @@ type Props = {
   onStorage:()=>void;
   model:string;
   storageReady:boolean;
+  storageLocked?:boolean;
   busy:boolean;
   slashMenu:ReactNode;
 };
 
-export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelectModel,models,onModel,onCommands,onStorage,model,storageReady,busy,slashMenu}:Props) {
+export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelectModel,models,onModel,onCommands,onStorage,model,storageReady,storageLocked,busy,slashMenu}:Props) {
   return <section className="term-welcome welcome-redesigned" aria-labelledby="welcome-title">
     <div className="welcome-hero">
       <div className="welcome-mark" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 48 48" fill="none"><path d="M24 3.5 43 14.5v19L24 44.5 5 33.5v-19L24 3.5Z" stroke="currentColor" strokeOpacity=".45" strokeWidth="1.5"/><path d="M24 11v26M11 17.5 37 30.5M37 17.5 11 30.5" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.4" strokeLinecap="round"/><path d="M24 17.5 29.6 27h-11.2L24 17.5Z" fill="currentColor"/><circle cx="24" cy="24" r="3" fill="currentColor"/></svg></div>
@@ -41,6 +42,6 @@ export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelect
         <button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>
       </div>
     </form>
-    {!storageReady&&<div className="term-provider-note">Choose where to save your data <button type="button" onClick={onStorage}>Select folder →</button></div>}
+    {!storageReady&&<div className="term-provider-note">{storageLocked?"Your local data is locked":"Choose where to save your data"} <button type="button" onClick={onStorage}>{storageLocked?"Unlock →":"Select folder →"}</button></div>}
   </section>;
 }

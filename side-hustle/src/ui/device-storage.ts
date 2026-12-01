@@ -1,3 +1,4 @@
+import { createStorageKey, decryptStorage, encryptStorage, encryptedEnvelope, PasswordRequiredError, type StorageKey } from "./storage-crypto.ts";
 import { fileKind, MAX_IMPORT_BYTES, MAX_TEXT_BYTES, type WorkspaceFile } from "./workspace-files.ts";
 import { type ChatSession, type Message } from "./history.ts";
 import { type Source } from "./tools.ts";
@@ -13,6 +14,7 @@ export type DeviceData = {
   version: 1; history: ChatSession[]; usage: UsageLedger; lastUsages: Record<string, LastUsage>;
   settings: SavedSettings; activeId: string; sources: Source[];
   sessionSources: Record<string, Source[]>;
+  deletionProtected?: boolean;
 };
 const FILE = "side-hustle-data.json";
 const OPTIONS = {mode:"readwrite"} as const;
@@ -73,7 +75,7 @@ export function decodeData(value:unknown): DeviceData {
     ollamaUrl:safeUrl(d.settings.ollamaUrl,"http://127.0.0.1:11434").replace(/\/$/,""),
     compatibleUrl:safeUrl(d.settings.compatibleUrl,"http://127.0.0.1:1234/v1"),
   };
-  return {version:1,history,usage:readUsage(d.usage),lastUsages:readLastUsages(d.lastUsages),settings,
+  return {version:1,...(d.deletionProtected===true?{deletionProtected:true}:{}),history,usage:readUsage(d.usage),lastUsages:readLastUsages(d.lastUsages),settings,
     activeId:string(d.activeId),sources:sources(d.sources),
     sessionSources:Object.fromEntries(Object.entries(d.sessionSources || {}).filter(([id])=>history.some(s=>s.id===id)).map(([id,v])=>[id,sources(v)]))};
 }
@@ -88,26 +90,80 @@ async function write(file:FileSystemFileHandle, data:string|Blob) {
 // Serial writes and optimistic conflict detection avoid silently overwriting changes in another tab.
 export class DeviceStore {
   private previous:string|null=null;
+  private loaded=false;
+  private deletionProtected=false;
+  private storageKey:StorageKey|null=null;
   private queue:Promise<unknown>=Promise.resolve();
   readonly folder:DeviceFolder;
   constructor(folder:DeviceFolder) {this.folder=folder;}
-  async load() {
-    this.previous=await readRaw(this.folder);
-    return this.previous===null ? null : decodeData(JSON.parse(this.previous));
+  get encrypted(){return this.storageKey!==null;}
+  async load(password?:string,requireEncrypted=false) {
+    this.loaded=false;this.storageKey=null;
+    const raw=await readRaw(this.folder);
+    let data:DeviceData|null=null;
+    if(raw!==null){
+      const parsed=JSON.parse(raw);
+      if(encryptedEnvelope(parsed)){
+        if(password===undefined)throw new PasswordRequiredError();
+        const unlocked=await decryptStorage(parsed,password);
+        data=decodeData(JSON.parse(unlocked.text));
+        this.storageKey=unlocked.storage;
+      }else{
+        if(requireEncrypted)throw Error("The encrypted file has changed. Nothing was overwritten.");
+        data=decodeData(parsed);
+      }
+    }else if(requireEncrypted)throw Error("The encrypted data file is missing. Nothing was overwritten.");
+    this.previous=raw;this.loaded=true;this.deletionProtected=data?.deletionProtected===true;
+    return data;
   }
-  save(data:DeviceData) {
-    const serialized=JSON.stringify(data,null,2);
-    const task=async()=>{
-      if (await readRaw(this.folder)!==this.previous) throw Error("The local data file changed outside this tab. Reopen the folder before saving again.");
-      if(this.previous===serialized) return;
-      await write(await this.folder.getFileHandle(FILE,{create:true}),serialized);
-      this.previous=serialized;
-    };
+  private enqueue(task:()=>Promise<void>){
     const next=this.queue.then(()=>navigator.locks ? navigator.locks.request("side-hustle-write",task) : task());
     this.queue=next.catch(()=>{});
     return next;
   }
+  private async check(){
+    if(!this.loaded)throw Error("Unlock or open the data file before saving.");
+    if(await readRaw(this.folder)!==this.previous)throw Error("The local data file changed outside this tab. Reopen the folder before saving again.");
+  }
+  private async commit(serialized:string){
+    await write(await this.folder.getFileHandle(FILE,{create:true}),serialized);
+    this.previous=serialized;
+  }
+  save(data:DeviceData) {
+    const safe=decodeData(data);
+    const plain=JSON.stringify(safe,null,2);
+    return this.enqueue(async()=>{
+      await this.check();
+      const serialized=this.storageKey?await encryptStorage(plain,this.storageKey):plain;
+      await this.check();
+      if(this.previous!==serialized)await this.commit(serialized);
+      this.deletionProtected=safe.deletionProtected===true;
+    });
+  }
+  enableEncryption(data:DeviceData,password:string) {
+    const safe=decodeData(data);
+    const plain=JSON.stringify(safe,null,2);
+    return this.enqueue(async()=>{
+      await this.check();
+      if(this.storageKey)throw Error("Encryption is already enabled.");
+      const key=await createStorageKey(password);
+      const encrypted=await encryptStorage(plain,key);
+      await this.check();
+      await this.commit(encrypted);
+      this.storageKey=key;this.deletionProtected=safe.deletionProtected===true;
+    });
+  }
+  // Serialize destructive workspace operations with storage writes. A stale
+  // tab cannot delete after another tab has changed the protection setting.
+  destructive(task:()=>Promise<void>){
+    return this.enqueue(async()=>{
+      await this.check();
+      if(this.deletionProtected)throw Error("Deletion protection is enabled in Storage.");
+      await task();
+    });
+  }
   async flush(){await this.queue;}
+  async lock(){await this.flush();this.storageKey=null;this.previous=null;this.loaded=false;}
 }
 export function pathParts(path:string) {
   const parts=path.split("/");

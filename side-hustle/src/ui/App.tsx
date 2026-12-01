@@ -11,6 +11,8 @@ import { readHistory, searchHistory, HISTORY_KEY, type ChatSession, type Message
 import { SlashMenu } from "./SlashMenu";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { SettingsHeader, SettingsTabs, ProviderModeCards, SettingsModelPicker } from "./SettingsControls";
+import { StorageSettings } from "./StorageSettings";
+import { PasswordRequiredError } from "./storage-crypto";
 import { ConversationScreen } from "./ConversationScreen";
 import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
 import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWorkspacePath, copyDestination} from "./workspace-files";
@@ -236,6 +238,9 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [store, setStore] = useState<DeviceStore|null>(null);
   const [pendingFolder, setPendingFolder] = useState<DeviceFolder|null>(null);
+  const [lockedFolder,setLockedFolder]=useState<DeviceFolder|null>(null);
+  const [deletionProtected,setDeletionProtected]=useState(false);
+  const [encryptedStorage,setEncryptedStorage]=useState(false);
   const [storageBusy, setStorageBusy] = useState(true);
   const [storageError, setStorageError] = useState("");
   const [saveFailed, setSaveFailed] = useState(false);
@@ -243,6 +248,7 @@ export default function App() {
   const [sessionSources, setSessionSources] = useState<Record<string, Source[]>>({});
   const [preferredModel, setPreferredModel] = useState("");
   const storageReady = !!store && !storageBusy && !saveFailed;
+  const storageControlsBusy=storageBusy||sending||connecting||stopping||workspaceBusy;
   const snapshotRef = useRef<DeviceData|null>(null);
   const saveGeneration = useRef(0);
   const opening = useRef(false);
@@ -252,7 +258,7 @@ export default function App() {
   const matchingSlash = slashMatches(input);
   function snapshot(): DeviceData {
     const currentHistory = historyId && messages.length ? [{id:historyId,title:sessionTitle || "Untitled chat",updatedAt:Date.now(),messages}, ...history.filter(s=>s.id!==historyId)] : history;
-    return {version:1,history:currentHistory,usage,lastUsages,settings:{provider:providerKind,model:model || preferredModel,ollamaUrl,compatibleUrl,mode:"Build"},activeId:historyId,sources,
+    return {version:1,...(deletionProtected?{deletionProtected:true}:{}),history:currentHistory,usage,lastUsages,settings:{provider:providerKind,model:model || preferredModel,ollamaUrl,compatibleUrl,mode:"Build"},activeId:historyId,sources,
       sessionSources:{...sessionSources,...(historyId?{[historyId]:sources}:{})}};
   }
   snapshotRef.current = snapshot();
@@ -263,6 +269,8 @@ export default function App() {
   }
   function applyData(data:DeviceData) {
     fileSaves.rebase();
+    setDeletionProtected(data.deletionProtected===true);
+    setExpandedFolders(new Set());setHistoryQuery("");setDeleteHistoryId("");setFileError("");setGenerationStatus("");
     resetConnection(); setProviderApiKey(""); setBridgeToken("");
     setProviderKind(data.settings.provider); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
     setPreferredModel(data.settings.model);
@@ -279,19 +287,27 @@ export default function App() {
       return {...data,history:h?readHistory(JSON.parse(h)):data.history,usage:u?readUsage(JSON.parse(u)):data.usage,lastUsages:l?readLastUsages(JSON.parse(l)):data.lastUsages};
     } catch { throw Error("Existing browser data could not be migrated. Your original browser data has been retained."); }
   }
-  async function activateFolder(folder:DeviceFolder, initial:DeviceData, migrate:boolean) {
+  async function activateFolder(folder:DeviceFolder, initial:DeviceData, migrate:boolean, password?:string) {
     const target=new DeviceStore(folder);
-    const existing=await target.load();
+    let existing:DeviceData|null;
+    try{existing=await target.load(password,password!==undefined);}
+    catch(e){
+      if(!(e instanceof PasswordRequiredError))throw e;
+      if(!store)await rememberFolder(folder);
+      setLockedFolder(folder);setPendingFolder(null);setStorageError("");openStorage();return false;
+    }
     const data=existing || decodeData(migrate?legacyData(initial):initial);
     if (!existing) await target.save(data);
     await rememberFolder(folder);
+    ++saveGeneration.current;
     applyData(data);
-    setStore(target); setPendingFolder(null); setStorageError(""); setSaveFailed(false); setSaveStatus("Saved to device");
+    setStore(target);setEncryptedStorage(target.encrypted);setLockedFolder(null); setPendingFolder(null); setStorageError(""); setSaveFailed(false); setSaveStatus(target.encrypted?"Encrypted · saved to device":"Saved to device");
     setHistoryHydrated(true); setUsageHydrated(true);
     // Remove only after a successful migration into an empty folder.
     if (!existing && migrate) {
       try { for(const key of [HISTORY_KEY,"side-hustle-usage-v2","side-hustle-last-usage-v1"]) localStorage.removeItem(key); } catch {}
     }
+    return true;
   }
   useEffect(()=>{
     if(opening.current) return;
@@ -310,7 +326,7 @@ export default function App() {
     })();
   },[]);
   async function chooseStorage(resume=false) {
-    if(storageBusy || sending || connecting || workspaceBusy) return;
+    if(storageControlsBusy || encryptedStorage) return;
     setStorageBusy(true);
     const initial=snapshotRef.current!;
     try {
@@ -322,6 +338,54 @@ export default function App() {
     } catch(e) {
       if(!(e instanceof Error && e.name==="AbortError")) setStorageError(e instanceof Error?e.message:"Unable to access folder.");
     } finally {setStorageBusy(false);}
+  }
+  async function unlockStorage(password:string) {
+    if(!lockedFolder||storageControlsBusy)return false;
+    setStorageBusy(true);setStorageError("");
+    try{
+      if(!await fileSaves.flush())throw Error("Save your workspace edits before switching folders.");
+      await store?.flush();
+      return await activateFolder(lockedFolder,snapshotRef.current!,false,password);
+    }catch(e){setStorageError(e instanceof Error?e.message:"Unable to unlock storage.");return false;}
+    finally{setStorageBusy(false);}
+  }
+  async function encryptLocalStorage(password:string) {
+    if(!store||storageControlsBusy||saveFailed||encryptedStorage)return false;
+    setStorageBusy(true);setStorageError("");
+    try{
+      await store.enableEncryption(snapshotRef.current!,password);
+      setEncryptedStorage(true);setSaveStatus("Encrypted · saved to device");
+      notify("Password encryption enabled");return true;
+    }catch(e){setStorageError(e instanceof Error?e.message:"Unable to encrypt data.");return false;}
+    finally{setStorageBusy(false);}
+  }
+  async function lockLocalStorage() {
+    if(!store||!encryptedStorage||storageControlsBusy||saveFailed)return;
+    if(input.trim()){setStorageError("Send or clear your unsent message before locking.");return;}
+    setStorageBusy(true);setStorageError("");
+    try{
+      if(!await fileSaves.flush())throw Error("Save your workspace edits before locking.");
+      await store.save(snapshotRef.current!);
+      await store.lock();
+      ++saveGeneration.current;
+      setStore(null);setEncryptedStorage(false);setLockedFolder(store.folder);setPendingFolder(null);
+      setSaveStatus("Locked");setSaveFailed(false);setHistoryHydrated(false);setUsageHydrated(false);
+      applyData({version:1,history:[],usage:emptyUsage(),lastUsages:{},settings:{provider:"ollama",model:"",ollamaUrl:DEFAULT_OLLAMA_URL,compatibleUrl:"http://127.0.0.1:1234/v1",mode:"Build"},activeId:"",sources:[],sessionSources:{}});
+      generation.current.clearInterrupted();if(hintTimer.current)clearTimeout(hintTimer.current);
+      setToast("");openStorage();
+    }catch(e){setStorageError(e instanceof Error?e.message:"Unable to lock storage.");}
+    finally{setStorageBusy(false);}
+  }
+  async function toggleDeletionProtection() {
+    if(!store||storageControlsBusy||saveFailed)return;
+    setStorageBusy(true);setStorageError("");
+    try{
+      const next=!deletionProtected;
+      await store.save({...snapshotRef.current!,deletionProtected:next});
+      setDeletionProtected(next);setClipboardEntry(null);setInlineEdit(null);setDeleteHistoryId("");
+      notify(next?"Deletion protection enabled":"Deletion protection disabled");
+    }catch(e){setStorageError(e instanceof Error?e.message:"Could not change deletion protection.");}
+    finally{setStorageBusy(false);}
   }
   async function retrySave() {
     if(!store || storageBusy) return;
@@ -343,11 +407,11 @@ export default function App() {
     const generation=++saveGeneration.current;
     setSaveStatus("Saving…");
     void store.save(decodeData(snapshotRef.current!)).then(()=>{
-      if(generation===saveGeneration.current) setSaveStatus("Saved to device");
+      if(generation===saveGeneration.current) setSaveStatus(store.encrypted?"Encrypted · saved to device":"Saved to device");
     },e=>{
       if(generation===saveGeneration.current){setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
     });
-  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed]);
+  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected]);
   useEffect(() => {
     if (["127.0.0.1", "localhost"].includes(window.location.hostname)) {
       fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(data => setLocalDevice(data.localDevice === true)).catch(() => {});
@@ -373,6 +437,7 @@ export default function App() {
       if (shortcut) { e.preventDefault(); if (!e.repeat) runCommand(shortcut.id); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); if (!e.repeat) openCommands(); }
       if (e.key === "Escape") {
+        if(storageBusy && palette==="settings")return;
         if(palette==="files"&&workspaceMenu){e.preventDefault();setWorkspaceMenu(null);return;}
         if(palette==="files"&&inlineEdit){e.preventDefault();setInlineEdit(null);return;}
         setPalette(null); setSlashDismissed(true);
@@ -388,7 +453,7 @@ export default function App() {
     return () => {window.removeEventListener("keydown",onGenerationKey,true);window.removeEventListener("keydown", onKey);};
   });
   function notify(s: string) { setToast(s); window.setTimeout(() => setToast(""), 2400); }
-  function openCommands() { setPalette("commands"); setQuery(""); setActiveCommandIndex(0); }
+  function openCommands() { if(storageBusy)return;setPalette("commands"); setQuery(""); setActiveCommandIndex(0); }
   function newSession() {
     if (sending || connecting || stoppingRef.current) { notify("Wait for the current request to finish."); return; }
     generation.current.clearInterrupted();if(hintTimer.current)clearTimeout(hintTimer.current);setGenerationStatus("");setSources([]); setMessages([]); setInput(""); setSessionId(""); setHistoryId(""); setSessionTitle(""); setPalette(null); setSlashDismissed(false);
@@ -400,6 +465,7 @@ export default function App() {
     setSlashDismissed(false); setTimeout(()=>inputRef.current?.focus(),30);
   }
   function removeSession(id: string) {
+    if(deletionProtected||!storageReady){notify("Disable deletion protection in Storage first.");return;}
     if (id === historyId && (sending || connecting || stoppingRef.current)) { notify("Wait for the current request to finish."); return; }
     setHistory(current=>current.filter(s=>s.id!==id));
     setDeleteHistoryId("");
@@ -418,12 +484,13 @@ export default function App() {
     setConnectionError("");
   }
   function changeProvider(value: ProviderName) {
-    if (sending || connecting || value === providerKind) return;
+    if (storageBusy || sending || connecting || value === providerKind) return;
     resetConnection();
     setProviderKind(value);
     setProviderApiKey("");
   }
   async function connectProvider() {
+    if(storageBusy)return;
     if (connecting || sending) return;
     setConnecting(true);
     setConnectionError("");
@@ -516,6 +583,7 @@ export default function App() {
     void loadWorkspace();
   }
   function runCommand(id: CommandId) {
+    if(storageBusy&&id!=="help"){notify("Wait for the storage operation to finish.");return;}
     if ((id==="new" || id==="model" || id==="tools") && (sending || connecting)) { notify("Wait for the current request to finish."); return; }
     setQuery("");
     setSlashDismissed(true);
@@ -646,12 +714,14 @@ export default function App() {
   }
   function openImport(parentPath="") {setImportTarget(parentPath);importRef.current?.click();}
   async function removeWorkspaceEntry(target:WorkspaceTarget) {
+    if(deletionProtected){notify("Deletion protection is enabled in Storage.");return;}
     if(target.kind==="root"||workspaceBusy||!requireStorage()||!store)return;
     setInlineEdit(null);setDeleting(true);setFileError("");
     const matches=(path:string)=>path===target.path||(target.kind==="folder"&&path.startsWith(target.path+"/"));
     try {
       if(!await fileSaves.flush())return;
-      await deleteWorkspaceEntry(store.folder,target.path,target.kind);
+      const kind=target.kind;
+      await store.destructive(()=>deleteWorkspaceEntry(store.folder,target.path,kind));
       fileSaves.rebase();setWorkspaceFiles(current=>current.filter(file=>!matches(file.path)));
       setWorkspaceFolders(current=>current.filter(path=>!matches(path)));
       setExpandedFolders(current=>new Set([...current].filter(path=>!matches(path))));
@@ -669,19 +739,23 @@ export default function App() {
   }
   function targetFolder() {const target=selectedTarget();return target?.kind==="folder"?target.path:parentPath(target?.path||"");}
   function beginRename(target:FileTarget) {
+    if(deletionProtected){notify("Disable deletion protection to rename files or folders.");return;}
     if(workspaceBusy)return;
     setSelectedWorkspacePath(target.path);setInlineEdit({kind:target.kind,path:target.path,operation:"rename",name:target.path.split("/").pop()!});setFileError("");
   }
   function copyOrCut(target:FileTarget,operation:"copy"|"cut") {
+    if(operation==="cut"&&deletionProtected){notify("Disable deletion protection to move files.");return;}
     if(workspaceBusy)return;
     setClipboardEntry({...target,operation});notify(operation==="copy"?"Copied to workspace clipboard":"Cut · choose a destination");
   }
   async function transferEntry(source:FileTarget,destination:string,move:boolean) {
+    if(move&&deletionProtected){notify("Disable deletion protection to move files.");return false;}
     if(workspaceBusy||!store||!requireStorage())return false;
     setTransferring(true);setFileError("");
     try{
       if(!await fileSaves.flush())return false;
-      await transferWorkspaceEntry(store.folder,source.path,destination,source.kind,move);
+      if(move)await store.destructive(()=>transferWorkspaceEntry(store.folder,source.path,destination,source.kind,true));
+      else await transferWorkspaceEntry(store.folder,source.path,destination,source.kind,false);
       const data=await listWorkspace(store.folder);
       fileSaves.rebase();setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
       const remap=(path:string)=>path===source.path||path.startsWith(source.path+"/")?destination+path.slice(source.path.length):path;
@@ -743,8 +817,8 @@ export default function App() {
     if(target.kind!=="root"){
       const item:FileTarget={path:target.path,kind:target.kind};
       actions.push(
-        {label:"Rename",icon:<Pencil size={15}/>,run:()=>beginRename(item),disabled:workspaceBusy,divider:true},
-        {label:"Cut",icon:<Scissors size={15}/>,run:()=>copyOrCut(item,"cut"),disabled:workspaceBusy},
+        {label:"Rename",icon:<Pencil size={15}/>,run:()=>beginRename(item),disabled:workspaceBusy||deletionProtected,divider:true},
+        {label:"Cut",icon:<Scissors size={15}/>,run:()=>copyOrCut(item,"cut"),disabled:workspaceBusy||deletionProtected},
         {label:"Copy",icon:<Copy size={15}/>,run:()=>copyOrCut(item,"copy"),disabled:workspaceBusy},
         {label:"Copy relative path",icon:<Link size={15}/>,run:()=>void copyRelativePath(target.path)}
       );
@@ -759,7 +833,7 @@ export default function App() {
       {label:"Collapse all folders",icon:<ListCollapse size={15}/>,run:()=>setExpandedFolders(new Set())}
     );
     if(target.kind==="root")actions.push({label:"Open storage settings",icon:<FolderOpen size={15}/>,run:openStorage,disabled:workspaceBusy});
-    else actions.push({label:target.kind==="folder"?"Delete folder":"Delete file",icon:<Trash2 size={15}/>,run:()=>void removeWorkspaceEntry(target),danger:true,disabled:workspaceBusy,divider:true});
+    else actions.push({label:target.kind==="folder"?"Delete folder":"Delete file",icon:<Trash2 size={15}/>,run:()=>void removeWorkspaceEntry(target),danger:true,disabled:workspaceBusy||deletionProtected,divider:true});
     actions.push({label:"Back to chat",icon:<ArrowLeft size={15}/>,run:()=>setPalette(null),divider:true});
     return actions;
   }
@@ -904,28 +978,16 @@ export default function App() {
   return <div className="terminal-app">
     {!palette && <button type="button" className="app-help-trigger" onClick={()=>runCommand("help")} title="Help & shortcuts (Alt+7)" aria-label="Help and shortcuts"><CircleHelp size={20} aria-hidden="true"/></button>}
     <main className="term-main">
-      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
+      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
-    {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
-      {palette==="settings"?<SettingsHeader onClose={()=>setPalette(null)}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
+    {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget && !storageBusy) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
+      {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} archiveFile={async file=>{if(!store || !storageReady) throw Error("Choose your local storage folder first.");await archiveAttachment(store.folder,file);}} />}
-      {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={setSettingsTab}/>
+      {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={tab=>{if(!storageBusy)setSettingsTab(tab);}}/>
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
-        {settingsTab === "storage" ? <>
-          <div className="connection-heading"><div><h2>Local storage</h2><p>Choose a folder on your computer to keep your AI workspace.</p></div><span className={"provider-status"+(storageReady?" online":"")}>{storageReady?"● Local": "○ Setup required"}</span></div>
-          <div className="device-address storage-location"><FolderOpen size={20}/><div><strong>{store?.folder.name || pendingFolder?.name || "No folder selected"}</strong><small>{storageReady?saveStatus:pendingFolder?"Permission required":"Your data stays on your device"}</small></div></div>
-          {storageError && <p className="term-settings-error" role="alert">{storageError}</p>}
-          <div className="term-settings-actions">
-            {store && saveFailed && <button type="button" className="term-settings-connect" disabled={storageBusy} onClick={()=>void retrySave()}>Retry save</button>}
-            {pendingFolder && <button type="button" className="term-settings-connect" disabled={storageBusy||sending||connecting||savingFile||loadingFiles} onClick={()=>void chooseStorage(true)}>Restore folder access</button>}
-            <button type="button" className="term-settings-connect" disabled={storageBusy||sending||connecting||savingFile||loadingFiles||!supported()} onClick={()=>void chooseStorage()}>{storageBusy?"Opening…":store?"Open another folder":"Choose storage folder"}</button>
-          </div>
-          <div className="source-tool-card"><strong>Stored automatically</strong><small>side-hustle-data.json — chats, extracted sources, model settings and token usage</small><small>workspace/ — editable project files</small><small>attachments/ — copies of imported documents and images</small></div>
-          <p className="term-settings-note">Open an existing folder to load its saved data or choose a new folder. A new folder copies current chat data and settings, but does not move project files or original attachments. Original files remain on disk; archived attachments are kept even when detached from a chat. API keys and companion tokens are never saved. Local AI requests stay local; cloud models receive the prompts and selected excerpts you send.</p>
-          <p className="term-settings-note">Desktop Chrome or Edge is required. The browser may ask again for folder permission when reopened. Choose a dedicated folder, not a system folder. Keep this folder private; the data file is not encrypted.</p>
-        </> : settingsTab === "connection" ? <>
+        {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
           <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span></div>
           <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("openai");}}/>
           {local ? <>
@@ -994,7 +1056,7 @@ export default function App() {
         <p className="history-note">Saved in your selected local folder. Reopening a chat restores its attached extracted sources. API keys and companion tokens are never saved.</p>
         <div className="history-list">{filteredHistory.length ? filteredHistory.map(session=><div className="history-row" key={session.id}>
           <button className="history-open" disabled={sending || connecting} onClick={()=>restoreSession(session)}><MessageSquare size={17}/><span><strong>{session.title}</strong><small>{new Date(session.updatedAt).toLocaleString()} · {session.messages.length} messages</small></span><ChevronRight size={16}/></button>
-          {deleteHistoryId===session.id ? <div className="history-delete-confirm"><span>Remove this chat?</span><button type="button" onClick={()=>removeSession(session.id)}>Remove</button><button type="button" onClick={()=>setDeleteHistoryId("")}>Cancel</button></div> : <button className="history-delete" type="button" disabled={sending || connecting} onClick={()=>setDeleteHistoryId(session.id)} aria-label={"Remove "+session.title} title="Remove from history"><X size={16}/></button>}
+          {deleteHistoryId===session.id ? <div className="history-delete-confirm"><span>Remove this chat?</span><button type="button" onClick={()=>removeSession(session.id)}>Remove</button><button type="button" onClick={()=>setDeleteHistoryId("")}>Cancel</button></div> : <button className="history-delete" type="button" disabled={sending || connecting || deletionProtected || !storageReady} onClick={()=>setDeleteHistoryId(session.id)} aria-label={"Remove "+session.title} title="Remove from history"><X size={16}/></button>}
         </div>) : <p className="term-palette-empty">{history.length ? "No matching chats." : "No saved chats yet. Start a conversation to build your history."}</p>}</div>
       </div>}
       {palette === "help" && <div className="help-panel">
@@ -1041,7 +1103,6 @@ export default function App() {
         {workspaceMenu&&<WorkspaceContextMenu position={workspaceMenu} actions={workspaceActions(workspaceMenu.target)} close={()=>setWorkspaceMenu(null)}/>}
         {dragOver&&<div className="workspace-drag-overlay"><Upload size={30}/><strong>Drop to import into workspace</strong><span>Files stay on your device</span></div>}
       </div>}
-      {palette!=="files"&&<div className="term-palette-bottom">{palette === "commands" ? <><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></> : <span><kbd>esc</kbd> close</span>}</div>}
     </section></div>}
     {autosaveError&&palette!=="files"&&<div className="term-toast" role="alert">{autosaveError} <button onClick={()=>void fileSaves.flush()}>Retry</button></div>}
     {toast && <div className="term-toast">{toast}</div>}

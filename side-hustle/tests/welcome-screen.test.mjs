@@ -85,3 +85,9 @@ test("new-session toolbar is hidden on desktop but retained for mobile",()=>{
   assert.match(html,/aria-label="Open commands"/);
   assert.match(html,/aria-label="Send message"/);
 });
+
+test("locked data has a clear unlock path on the welcome screen",()=>{
+  const html=renderToStaticMarkup(WelcomeScreen(props({storageReady:false,storageLocked:true})));
+  assert.match(html,/Your local data is locked/);
+  assert.match(html,/Unlock →/);
+});
