@@ -75,3 +75,13 @@ test("home layout uses a medium-sized centered composer without scaling the page
   assert.match(css,/\.welcome-mark \{width:48px;height:48px/);
   assert.match(css,/\.welcome-hero \.term-logo \{font-size:clamp\(32px,5vw,42px\)/);
 });
+
+test("new-session toolbar is hidden on desktop but retained for mobile",()=>{
+  const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
+  assert.match(css,/@media\(min-width:651px\)\{[^}]*\}[^}]*\.welcome-redesigned \.welcome-controls\{display:none\}/);
+  assert.match(css,/\.welcome-redesigned \.welcome-composer textarea\{min-height:96px;padding:15px 16px\}/);
+  const html=renderToStaticMarkup(WelcomeScreen(props({models:[{id:"local",label:"Local model"}],model:"local"})));
+  assert.match(html,/aria-label="Select AI model"/);
+  assert.match(html,/aria-label="Open commands"/);
+  assert.match(html,/aria-label="Send message"/);
+});

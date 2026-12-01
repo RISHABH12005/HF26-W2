@@ -722,7 +722,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 @media(prefers-reduced-motion:reduce){.chat-icon-button,.chat-action{transition:none}}
 
 
-/* Desktop conversation: title-only header and a single editable message box. */
+/* Desktop home and conversation: keyboard-first, without composer toolbars. */
 .chat-title{flex:1;min-width:0}
 .chat-title h1{min-width:0;flex:1}
 .chat-title-trigger{display:block;width:100%;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;color:inherit;padding:7px 0;cursor:text;font:inherit}
@@ -730,6 +730,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .chat-title-input{width:min(100%,540px);min-width:0;border:1px solid var(--accent);border-radius:6px;background:#18191e;color:#e8e8ec;padding:7px 9px;font-size:14px;outline:none}
 @media(min-width:651px){
   .chat-header-actions,.chat-message.user .chat-message-heading,.chat-footer .welcome-controls{display:none}
+  .welcome-redesigned .welcome-controls{display:none}
+  .welcome-redesigned .welcome-composer textarea{min-height:96px;padding:15px 16px}
   .chat-header{min-height:48px}
   .chat-footer .chat-composer textarea{min-height:96px;padding:15px 17px;max-height:min(280px,40dvh)}
 }
