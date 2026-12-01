@@ -65,6 +65,13 @@ test("busy controls and blank messages cannot be sent, and auto-sizing has a fal
   const blank=elements(WelcomeScreen(props({input:"  "})));
   assert.equal(blank.find(e=>e.props["aria-label"]==="Send message").props.disabled,true);
   const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
-  assert.match(css,/welcome-composer textarea \{min-height:112px;max-height:min\(320px,40dvh\);resize:vertical/);
+  assert.match(css,/welcome-composer textarea \{min-height:76px;max-height:min\(320px,40dvh\);resize:vertical/);
   assert.match(css,/field-sizing:content;resize:none/);
+});
+
+test("home layout uses a medium-sized centered composer without scaling the page",()=>{
+  const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
+  assert.match(css,/\.welcome-redesigned \{width:min\(calc\(100% - 48px\),660px\)/);
+  assert.match(css,/\.welcome-mark \{width:48px;height:48px/);
+  assert.match(css,/\.welcome-hero \.term-logo \{font-size:clamp\(32px,5vw,42px\)/);
 });
