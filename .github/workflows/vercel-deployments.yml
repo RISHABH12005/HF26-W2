@@ -29,6 +29,7 @@ jobs:
       PROJECT_ID: prj_BAGkCehEfsyGI8SwlLJKZ6MRefOD
       VERCEL_INSPECTOR: https://vercel.com/rishabhs-projects-b1721277/side-hustle/
       PRODUCTION_URL: https://side-hustle-tau.vercel.app
+      PREVIEW_URL: https://side-hustle-git-preview-rishabhs-projects-b1721277.vercel.app
     steps:
       - name: Record verified Vercel result in GitHub
         shell: bash
@@ -77,6 +78,8 @@ jobs:
                       log = status["target_url"]
                       if state == "success" and env == "production":
                           url = os.environ["PRODUCTION_URL"]
+                      elif state == "success" and os.environ["GITHUB_REF_NAME"] == "preview":
+                          url = os.environ["PREVIEW_URL"]
                       break
                   time.sleep(10)
               else:
