@@ -1,5 +1,5 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { ArrowUp, Square, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download } from "lucide-react";
+import { ArrowUp, Square, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download } from "lucide-react";
 
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
@@ -14,6 +14,7 @@ import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWo
 import {captureDrop, selectedFiles, type ImportEntry} from "./workspace-import";
 import WorkspacePreview from "./WorkspacePreview";
 import WorkspaceContextMenu, {type MenuPosition, type WorkspaceTarget, type MenuAction} from "./WorkspaceContextMenu";
+import { WorkspaceAutosave } from "./workspace-autosave";
 import { GenerationControl, DOUBLE_ESCAPE_MS } from "./generation";
 const WorkspaceEditor=lazy(()=>import("./WorkspaceEditor"));
 const WORKSPACE_DRAG="application/x-side-hustle-workspace-entry";
@@ -208,11 +209,26 @@ export default function App() {
   const [previewError,setPreviewError]=useState("");
   const importRef=useRef<HTMLInputElement>(null);
   const draftDirty=workspaceFiles.some(f=>f.path===activeFilePath&&!f.kind&&f.content!==draftFileContent);
+  const [autosaveError,setAutosaveError]=useState("");
+  const autosave=useRef<WorkspaceAutosave|null>(null);
+  if(!autosave.current)autosave.current=new WorkspaceAutosave(
+    (path,content)=>{setWorkspaceFiles(files=>files.map(f=>f.path===path?{...f,content}:f));if(!autosave.current?.hasPending)setAutosaveError("");},
+    (path,error)=>setAutosaveError("Could not autosave "+path+". "+(error instanceof Error?error.message:"Local write failed.")+" Your edits are retained; retry when ready.")
+  );
+  const fileSaves=autosave.current;
+  useEffect(()=>{
+    const beforeUnload=(event:BeforeUnloadEvent)=>{if(fileSaves.hasPending){event.preventDefault();event.returnValue="";}};
+    const flushWhenHidden=()=>{if(document.visibilityState==="hidden")void fileSaves.flush();};
+    window.addEventListener("beforeunload",beforeUnload);
+    document.addEventListener("visibilitychange",flushWhenHidden);
+    return()=>{window.removeEventListener("beforeunload",beforeUnload);document.removeEventListener("visibilitychange",flushWhenHidden);};
+  },[fileSaves]);
 
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
   const workspaceBusy=loadingFiles || savingFile || importing || deleting || transferring;
   const [palette, setPalette] = useState<"commands" | "models" | "agents" | "settings" | "search" | "files" | "tools" | "help" | null>(null);
+  useEffect(()=>{if(palette!=="files")void fileSaves.flush();},[palette,fileSaves]);
   const [query, setQuery] = useState("");
   const [activeCommandIndex, setActiveCommandIndex] = useState(0);
   const [toast, setToast] = useState("");
@@ -245,6 +261,7 @@ export default function App() {
     openStorage(); return false;
   }
   function applyData(data:DeviceData) {
+    fileSaves.rebase();
     resetConnection(); setProviderApiKey(""); setBridgeToken("");
     setProviderKind(data.settings.provider); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
     setMode(data.settings.mode); setPreferredModel(data.settings.model);
@@ -252,7 +269,7 @@ export default function App() {
     const active=data.history.find(s=>s.id===data.activeId);
     setHistoryId(active?.id || ""); setMessages(active?.messages || []); setSessionTitle(active?.title || "");
     setSources(data.sources); setSessionId(""); setInput(""); setWorkspaceFiles([]); setWorkspaceFolders([]); setPreviewFile(null); setFileSearch("");setSelectedWorkspacePath("");setWorkspaceMenu(null);setClipboardEntry(null);setInlineEdit(null);
-    setActiveFilePath(""); setDraftFileContent(""); setInlineEdit(null);
+    setActiveFilePath(""); setDraftFileContent(""); setInlineEdit(null);setAutosaveError("");
   }
   function legacyData(data:DeviceData) {
     // Migrate existing browser data only into a new folder; avoid merging counters twice.
@@ -293,12 +310,12 @@ export default function App() {
   },[]);
   async function chooseStorage(resume=false) {
     if(storageBusy || sending || connecting || workspaceBusy) return;
-    if(draftDirty){notify("Save or discard your workspace edit before changing storage.");return;}
     setStorageBusy(true);
     const initial=snapshotRef.current!;
     try {
       const folder=resume && pendingFolder ? pendingFolder : await pickFolder();
       if(resume && await requestAccess(folder)!=="granted") throw Error("Folder access was not granted.");
+      if(!await fileSaves.flush()){setStorageError("Could not autosave workspace edits. Existing storage location was kept.");return;}
       await store?.flush();
       await activateFolder(folder,initial,!store);
     } catch(e) {
@@ -477,18 +494,17 @@ export default function App() {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
   }
   async function loadWorkspace() {
-    if (!requireStorage() || !store) return;
+    if (workspaceBusy || !requireStorage() || !store) return;
     setLoadingFiles(true);
     setFileError("");
     try {
+      if(!await fileSaves.flush())return;
       const data = await listWorkspace(store.folder);
-      setWorkspaceFiles(data.files);
+      fileSaves.rebase();setWorkspaceFiles(data.files);
       setWorkspaceFolders(data.folders);
       if(!data.files.some(f=>f.path===selectedWorkspacePath)&&!data.folders.includes(selectedWorkspacePath))setSelectedWorkspacePath("");
-      if(!draftDirty){
-        const current=data.files.find(f=>f.path===activeFilePath);
-        if(current)setDraftFileContent(current.content);else setActiveFilePath("");
-      }
+      const current=data.files.find(f=>f.path===activeFilePath);
+      if(current)setDraftFileContent(current.content);else {setActiveFilePath("");setDraftFileContent("");}
     } catch (err) {
       setFileError(err instanceof Error ? err.message : "Unable to load workspace files.");
     } finally {
@@ -524,9 +540,9 @@ export default function App() {
   function selectWorkspaceFile(path: string) {
     const file = workspaceFiles.find(entry => entry.path === path);
     if (!file || path===activeFilePath || workspaceBusy) return;
-    if(draftDirty){setFileError("Save or discard your current edit before opening another file.");return;}
+    void fileSaves.flush();
     setSelectedWorkspacePath(file.path);setActiveFilePath(file.path);
-    setDraftFileContent(file.content);
+    setDraftFileContent(fileSaves.draft(file.path)??file.content);
     setFileError("");
   }
   function toggleWorkspaceFolder(path: string) {
@@ -543,36 +559,35 @@ export default function App() {
     for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join("/"));
     setExpandedFolders(next);
   }
-  async function saveWorkspaceFile() {
-    if (!activeFilePath || !draftDirty || workspaceBusy || activeFile?.kind || !requireStorage() || !store) return;
-    setSavingFile(true);
-    setFileError("");
-    try {
-      await saveFile(store.folder,activeFilePath,draftFileContent);
-      setWorkspaceFiles(current => current.map(file => file.path === activeFilePath
-        ? { ...file, content: draftFileContent }
-        : file));
-      notify("File saved");
-    } catch (err) {
-      setFileError(err instanceof Error ? err.message : "Unable to save file.");
-    } finally {
-      setSavingFile(false);
-    }
+  function editWorkspaceFile(content:string){
+    const file=workspaceFiles.find(f=>f.path===activeFilePath&&!f.kind);
+    if(!file||!store)return;
+    setDraftFileContent(content);
+    const folder=store.folder;
+    fileSaves.edit(file.path,content,file.content,(path,value,expected)=>saveFile(folder,path,value,false,expected));
+  }
+  async function saveWorkspaceFile(){await fileSaves.flush();}
+  function closeWorkspaceFile(){
+    if(workspaceBusy)return;
+    void fileSaves.flush();
+    setActiveFilePath("");setDraftFileContent("");setPreviewFile(null);
   }
   async function createWorkspaceEntry(edit:InlineEdit,name:string):Promise<boolean> {
     const path = joinWorkspacePath(edit.path,name);
     if (!name || workspaceBusy || !requireStorage() || !store) return false;
-    if(draftDirty && edit.kind==="file"){setFileError("Save or discard the current edit before creating a new file.");return false;}
     if([...workspaceFolders,...workspaceFiles.map(f=>f.path)].some(existing=>existing.toLowerCase()===path.toLowerCase())){setFileError("An item with this name already exists.");return false;}
     setSavingFile(true);
     setFileError("");
     try {
+      if(!await fileSaves.flush())return false;
       const isFolder = edit.kind === "folder";
       if(isFolder) await createFolder(store.folder,path,true);
       else await saveFile(store.folder,path,"",true);
       const data = await listWorkspace(store.folder);
-      setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
+      fileSaves.rebase();setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
       if (isFolder) {
+        const current=data.files.find(f=>f.path===activeFilePath);
+        if(current)setDraftFileContent(current.content);else if(activeFilePath){setActiveFilePath("");setDraftFileContent("");}
         expandWorkspacePath(path+"/child");
         setSelectedWorkspacePath(path);
         notify("Folder created");
@@ -592,6 +607,7 @@ export default function App() {
     setImporting(true);setFileError("");setDragOver(false);
     let count=0;const failed:string[]=[];
     try {
+      if(!await fileSaves.flush())return;
       const incoming=await entries;
       for(const entry of incoming){
         const path=target?target+"/"+entry.path:entry.path;
@@ -601,11 +617,12 @@ export default function App() {
         }catch(e){failed.push(path+": "+(e instanceof Error?e.message:"Import failed"));}
       }
       const data=await listWorkspace(store.folder);
-      setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
+      fileSaves.rebase();setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
       setExpandedFolders(current=>new Set([...current,...data.folders]));
       if(count)notify(count+" file"+(count===1?"":"s")+" imported");
       if(failed.length)setFileError(failed.length+" entries skipped. "+failed.slice(0,3).join(" · "));
-      if(!draftDirty&&!activeFilePath&&data.files.length){const first=data.files[0];setActiveFilePath(first.path);setSelectedWorkspacePath(first.path);setDraftFileContent(first.content);}
+      const current=data.files.find(f=>f.path===activeFilePath);
+      if(current)setDraftFileContent(current.content);else if(data.files.length){const first=data.files[0];setActiveFilePath(first.path);setSelectedWorkspacePath(first.path);setDraftFileContent(first.content);}else {setActiveFilePath("");setDraftFileContent("");}
     }catch(e){setFileError(e instanceof Error?e.message:"Import failed.");}
     finally{setImporting(false);}
   }
@@ -633,14 +650,12 @@ export default function App() {
   function openImport(parentPath="") {setImportTarget(parentPath);importRef.current?.click();}
   async function removeWorkspaceEntry(target:WorkspaceTarget) {
     if(target.kind==="root"||workspaceBusy||!requireStorage()||!store)return;
-    if(draftDirty&&(activeFilePath===target.path||activeFilePath.startsWith(target.path+"/"))){
-      setFileError("Save or discard the current edit before deleting it.");return;
-    }
     setInlineEdit(null);setDeleting(true);setFileError("");
     const matches=(path:string)=>path===target.path||(target.kind==="folder"&&path.startsWith(target.path+"/"));
     try {
+      if(!await fileSaves.flush())return;
       await deleteWorkspaceEntry(store.folder,target.path,target.kind);
-      setWorkspaceFiles(current=>current.filter(file=>!matches(file.path)));
+      fileSaves.rebase();setWorkspaceFiles(current=>current.filter(file=>!matches(file.path)));
       setWorkspaceFolders(current=>current.filter(path=>!matches(path)));
       setExpandedFolders(current=>new Set([...current].filter(path=>!matches(path))));
       if(matches(activeFilePath)){setActiveFilePath("");setDraftFileContent("");setPreviewFile(null);}
@@ -658,7 +673,6 @@ export default function App() {
   function targetFolder() {const target=selectedTarget();return target?.kind==="folder"?target.path:parentPath(target?.path||"");}
   function beginRename(target:FileTarget) {
     if(workspaceBusy)return;
-    if(draftDirty&&(activeFilePath===target.path||activeFilePath.startsWith(target.path+"/"))){setFileError("Save or discard the current edit before renaming it.");return;}
     setSelectedWorkspacePath(target.path);setInlineEdit({kind:target.kind,path:target.path,operation:"rename",name:target.path.split("/").pop()!});setFileError("");
   }
   function copyOrCut(target:FileTarget,operation:"copy"|"cut") {
@@ -667,27 +681,27 @@ export default function App() {
   }
   async function transferEntry(source:FileTarget,destination:string,move:boolean) {
     if(workspaceBusy||!store||!requireStorage())return false;
-    if(draftDirty&&(activeFilePath===source.path||activeFilePath.startsWith(source.path+"/"))){
-      setFileError("Save or discard the current edit before transferring this file or folder.");return false;
-    }
     setTransferring(true);setFileError("");
     try{
+      if(!await fileSaves.flush())return false;
       await transferWorkspaceEntry(store.folder,source.path,destination,source.kind,move);
       const data=await listWorkspace(store.folder);
-      setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
+      fileSaves.rebase();setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
       const remap=(path:string)=>path===source.path||path.startsWith(source.path+"/")?destination+path.slice(source.path.length):path;
       if(move){
         setExpandedFolders(current=>new Set([...current].map(remap)));
         if(activeFilePath!==remap(activeFilePath))setActiveFilePath(remap(activeFilePath));
         if(clipboardEntry&&(clipboardEntry.path===source.path||clipboardEntry.path.startsWith(source.path+"/")))setClipboardEntry(null);
       }
+      const currentFile=data.files.find(f=>f.path===(move?remap(activeFilePath):activeFilePath));
+      if(currentFile)setDraftFileContent(currentFile.content);else if(activeFilePath){setActiveFilePath("");setDraftFileContent("");}
       setExpandedFolders(current=>{const next=new Set(current);const parts=destination.split("/");for(let i=1;i<parts.length;i++)next.add(parts.slice(0,i).join("/"));return next;});
       setSelectedWorkspacePath(destination);setFileSearch("");
       notify(move?"Moved / renamed successfully":"Copied successfully");return true;
     }catch(e){
       setFileError(e instanceof Error?e.message:"Transfer failed.");
       // A failed move can leave a partial destination or both copies; reflect actual disk contents.
-      try{const data=await listWorkspace(store.folder);setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);}catch{}
+      try{const data=await listWorkspace(store.folder);fileSaves.rebase();setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);const current=data.files.find(f=>f.path===activeFilePath);if(current)setDraftFileContent(current.content);else{setActiveFilePath("");setDraftFileContent("");}}catch{}
       return false;
     }finally{setTransferring(false);}
   }
@@ -721,7 +735,7 @@ export default function App() {
   }
   async function downloadWorkspaceFile(path:string) {
     if(!store)return;
-    try{const file=await readWorkspaceFile(store.folder,path);const url=URL.createObjectURL(file);const link=document.createElement("a");link.href=url;link.download=path.split("/").pop()!;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+    try{if(!await fileSaves.flush())return;const file=await readWorkspaceFile(store.folder,path);const url=URL.createObjectURL(file);const link=document.createElement("a");link.href=url;link.download=path.split("/").pop()!;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
     catch(e){setFileError(e instanceof Error?e.message:"Download failed.");}
   }
   function workspaceActions(target:WorkspaceTarget):MenuAction[] {
@@ -1035,6 +1049,7 @@ export default function App() {
         onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setDragOver(false);}}
         onDrop={event=>{event.preventDefault();setDragOver(false);dropFiles(event.dataTransfer);}}>
         <input ref={importRef} type="file" multiple hidden onChange={event=>{try{if(event.currentTarget.files)void importEntries(selectedFiles(event.currentTarget.files),importTarget);}catch(e){setFileError(e instanceof Error?e.message:"Import failed.");}event.currentTarget.value="";}}/>
+        {autosaveError&&<div className="term-workspace-error" role="alert">{autosaveError}<button className="workspace-icon-button" title="Retry autosave" aria-label="Retry autosave" onClick={()=>void fileSaves.flush()}><RefreshCw size={14}/></button></div>}
         {fileError && <div className="term-workspace-error" role="alert">{fileError}<button className="workspace-icon-button" onClick={()=>setFileError("")} aria-label="Dismiss file error"><X size={14}/></button></div>}
         <div className="term-workspace-body">
           <aside className="workspace-explorer" onContextMenu={event=>{if(event.target instanceof HTMLInputElement)return;event.preventDefault();showWorkspaceMenu({kind:"root",path:""},event.clientX,event.clientY);}}>
@@ -1055,11 +1070,10 @@ export default function App() {
           </aside>
           <div className="term-file-editor">
             {activeFile ? <>
-              <div className="term-file-editor-head"><span style={{color:fileColor(activeFile.path)}}><FileCode2 size={16}/></span><span title={activeFile.path}>{activeFile.path}</span>{draftDirty&&<span className="workspace-unsaved">● Unsaved</span>}<span className="workspace-file-type">{fileLabel(activeFile.path)}</span>
-              <button type="button" className="workspace-close-file" title="Close file" aria-label="Close file" disabled={draftDirty||workspaceBusy} onClick={()=>{setActiveFilePath("");setDraftFileContent("");setPreviewFile(null);}}><X size={14}/></button>
-              {!activeFile.kind&&<><button type="button" disabled={!draftDirty||workspaceBusy} className="workspace-discard" onClick={()=>{setDraftFileContent(activeFile.content);setFileError("");}}>Discard</button><button type="button" onClick={() => void saveWorkspaceFile()} disabled={!draftDirty||workspaceBusy}><Save size={13} /> {savingFile ? "Saving..." : "Save"}</button></>}</div>
-              {activeFile.kind?<WorkspacePreview key={activeFile.path} entry={activeFile} file={previewFile} error={previewError}/>:<Suspense fallback={<div className="term-file-editor-empty">Loading code editor…</div>}><WorkspaceEditor key={activeFile.path} path={activeFile.path} value={draftFileContent} onChange={setDraftFileContent} onSave={()=>void saveWorkspaceFile()}/></Suspense>}
-              <div className="term-file-context-hint">{activeFile.kind?"Preview only · use Tools & sources to extract text for AI.":"Selected text file is included as context in your next chat."}</div>
+              <div className="term-file-editor-head"><span style={{color:fileColor(activeFile.path)}}><FileCode2 size={16}/></span><span title={activeFile.path}>{activeFile.path}</span>{draftDirty&&<span className="workspace-unsaved">{autosaveError?"● Not saved":"● Saving…"}</span>}<span className="workspace-file-type">{fileLabel(activeFile.path)}</span>
+              <button type="button" className="workspace-close-file" title="Close file" aria-label="Close file" disabled={workspaceBusy} onClick={closeWorkspaceFile}><X size={14}/></button>
+              </div>
+              {activeFile.kind?<WorkspacePreview key={activeFile.path} entry={activeFile} file={previewFile} error={previewError}/>:<Suspense fallback={<div className="term-file-editor-empty">Loading code editor…</div>}><WorkspaceEditor key={activeFile.path} path={activeFile.path} value={draftFileContent} onChange={editWorkspaceFile} onSave={()=>void saveWorkspaceFile()} readOnly={workspaceBusy||storageBusy}/></Suspense>}
             </> : <div className="workspace-blank-editor" onContextMenu={event=>{event.preventDefault();showWorkspaceMenu({kind:"root",path:""},event.clientX,event.clientY);}}/>}
           </div>
         </div>
@@ -1068,6 +1082,7 @@ export default function App() {
       </div>}
       {palette!=="files"&&<div className="term-palette-bottom">{palette === "commands" ? <><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></> : <span><kbd>esc</kbd> close</span>}</div>}
     </section></div>}
+    {autosaveError&&palette!=="files"&&<div className="term-toast" role="alert">{autosaveError} <button onClick={()=>void fileSaves.flush()}>Retry</button></div>}
     {toast && <div className="term-toast">{toast}</div>}
   </div>;
 }

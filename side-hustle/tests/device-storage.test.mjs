@@ -149,3 +149,13 @@ test("explicit folder creation rejects duplicate names without changing existing
   await createFolder(folder,"project");
   assert.equal((await listWorkspace(folder)).files.length,1);
 });
+
+test("autosave checks the previous on-disk value before replacing text",async()=>{
+  const folder=new Dir();
+  await saveFile(folder,"a.txt","original",true);
+  await saveFile(folder,"a.txt","external modification");
+  await assert.rejects(saveFile(folder,"a.txt","stale editor content",false,"original"),/changed on disk/);
+  assert.equal((await listWorkspace(folder)).files[0].content,"external modification");
+  await saveFile(folder,"a.txt","latest editor content",false,"external modification");
+  assert.equal((await listWorkspace(folder)).files[0].content,"latest editor content");
+});

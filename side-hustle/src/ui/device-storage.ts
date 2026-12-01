@@ -138,14 +138,16 @@ export async function listWorkspace(folder:DeviceFolder) {
   await walk(await workspace(folder),"",0);
   return {files,folders};
 }
-export async function saveFile(folder:DeviceFolder,path:string,content:string,create=false) {
+export async function saveFile(folder:DeviceFolder,path:string,content:string,create=false,expected?:string) {
   if(new Blob([content]).size>MAX_TEXT_BYTES) throw Error("Text files must be at most 500 KB.");
   const {dir,name}=await parent(folder,path,create);
   if(create) {
     try {await dir.getFileHandle(name);throw Error("A file already exists at that path.");}
     catch(e){if(!(e instanceof Error) || e.name!=="NotFoundError") throw e;}
   }
-  await write(await dir.getFileHandle(name,{create}),content);
+  const handle=await dir.getFileHandle(name,{create});
+  if(expected!==undefined && await (await handle.getFile()).text()!==expected)throw Error("The file changed on disk. Your unsaved edit is kept in the editor.");
+  await write(handle,content);
 }
 export async function readWorkspaceFile(folder:DeviceFolder,path:string) {
   const {dir,name}=await parent(folder,path,false);

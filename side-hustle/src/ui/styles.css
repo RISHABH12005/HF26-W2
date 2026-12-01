@@ -316,7 +316,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .term-file-editor-head>span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-file-editor-head button { flex: 0 0 auto; margin-left: auto; }
 .term-file-editor textarea { width: 100%; min-height: 0; flex: 1; resize: none; padding: 13px; border: 0; outline: 0; background: #101115; color: #d2d3d8; font: 14px/1.7 'DM Mono', monospace; tab-size: 2; }
-.term-file-context-hint { padding: 8px 11px; border-top: 1px solid #282a30; color: #888992; font-size: 12px; }
 .term-file-editor-empty { display: grid; flex: 1; place-items: center; padding: 18px; color: #8d8e97; font-size: 14px; text-align: center; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -571,10 +570,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .workspace-markdown blockquote{margin-left:0;padding-left:13px;border-left:3px solid #b08065;color:#9fa4b0}
 .workspace-markdown table{border-collapse:collapse;width:100%}.workspace-markdown td,.workspace-markdown th{border:1px solid #363944;padding:7px;text-align:left}.workspace-markdown th{background:#202229}
 .workspace-image-placeholder{display:inline-flex;gap:4px;align-items:center;color:#9398a2;font-size:12px}
-.workspace-editor-status{display:flex;align-items:center;flex-wrap:wrap;gap:7px 15px;padding:8px 12px;font:11px 'DM Mono',monospace;color:#9297a3;border-top:1px solid #2b2c33;background:#17181d;flex-shrink:0}
-.workspace-editor-status span:first-child{color:#c1c4cf}
-.workspace-editor-status a{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--accent);text-decoration:none}
-.workspace-upgraded .term-file-context-hint{font-size:11px;padding:7px 12px}
 .workspace-pdf{display:flex;flex-direction:column;min-height:0;flex:1;position:relative}
 .workspace-pdf-toolbar{display:flex;align-items:center;gap:7px;flex-shrink:0;padding:8px 12px;background:#18191d;border-bottom:1px solid #30323a;font-size:12px;color:#d0d2d9}
 .workspace-pdf-toolbar button{display:flex;align-items:center;justify-content:center;padding:5px 8px;border:1px solid #363943;border-radius:5px;background:#24252b;color:#d3d6df}
@@ -589,7 +584,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 @media(max-width:780px){
  .workspace-upgraded .term-workspace-body{grid-template-columns:minmax(125px,31%) minmax(0,1fr)}
  .workspace-upgraded .term-workspace-toolbar>div>span.workspace-local-badge{display:none}
- .workspace-file-type,.workspace-upgraded .workspace-discard:disabled{display:none}
+ .workspace-file-type{display:none}
  .workspace-editor-content.split{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
  .workspace-editor-content.split .workspace-markdown{border-left:0;border-top:1px solid #34363c}
  .workspace-markdown{padding:13px}
@@ -605,7 +600,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
  .workspace-drop-hint small{display:none}
  .workspace-upgraded .term-file-editor-head{flex-wrap:wrap;font-size:11px;padding:5px}
  .workspace-upgraded .term-file-editor-head>span:nth-child(2){max-width:calc(100% - 24px)}
- .workspace-editor-status{font-size:10px;gap:5px;padding:5px}
  .workspace-view-tabs button{padding:5px;font-size:11px;gap:3px}
  .workspace-pdf-toolbar{gap:3px;padding:5px;flex-wrap:wrap}
 }
