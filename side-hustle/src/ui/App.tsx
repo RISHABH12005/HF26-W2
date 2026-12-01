@@ -9,6 +9,7 @@ import { bridgeRequest, retrieveSources, type Source } from "./tools";
 import { commands, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
 import { readHistory, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
 import { SlashMenu } from "./SlashMenu";
+import { WelcomeScreen } from "./WelcomeScreen";
 import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
 import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWorkspacePath, copyDestination} from "./workspace-files";
 import {captureDrop, selectedFiles, type ImportEntry} from "./workspace-import";
@@ -906,13 +907,7 @@ export default function App() {
   };
   return <div className="terminal-app">
     <main className="term-main">
-      {messages.length === 0 ? <section className="term-welcome">
-        <div className="term-welcome-badge"><span /> YOUR TOOL-POWERED AI WORKSPACE</div>
-        <div className="term-logo">My <span>AI</span></div>
-        <div className="term-subtitle">Connect your model. Give it real-world information.</div>
-        <form className="term-welcome-input" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={3} /><div className="term-input-bottom"><span><span className="term-agent-dot" /> {mode}{model && <><span className="term-muted"> · </span>{model}</>}</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form>
-        {!storageReady && <div className="term-provider-note">Choose where to save your data <button onClick={openStorage}>Select folder →</button></div>}
-      </section> : <section className="term-conversation"><div className="term-conversation-head"><span><MessageSquare size={13} /> {sessionTitle || "New session"}</span><button onClick={openCommands}><Command size={13} /> Commands</button></div>
+      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onMode={()=>setPalette("agents")} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} mode={mode} model={model} storageReady={storageReady} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <section className="term-conversation"><div className="term-conversation-head"><span><MessageSquare size={13} /> {sessionTitle || "New session"}</span><button onClick={openCommands}><Command size={13} /> Commands</button></div>
         {messages.map((m, i) => <article key={i} className={"term-message " + m.role}><div className="term-message-label">{m.role === "user" ? "› you" : "◆ assistant"} {m.role === "assistant" && m.model && <span>{m.model}</span>}</div><div className="term-message-body">{m.content.split("\n").map((line, n) => <p key={n}>{line || "\u00a0"}</p>)}</div>{m.sources && m.sources.length > 0 && <div className="source-used"><strong>Sources supplied</strong>{m.sources.map(source => <small key={source}>{source}</small>)}</div>}{m.role === "assistant" && <button className="term-copy" onClick={() => { void navigator.clipboard?.writeText(m.content); notify("Copied response"); }}><FileText size={12} /> Copy</button>}</article>)}
         {sending && !generationStatus && <div className="term-thinking"><LoaderCircle size={13} className="term-spin" /> Thinking… <small><kbd>Esc</kbd> interrupt · <kbd>Esc Esc</kbd> stop</small></div>}{generationStatus&&<div className="term-thinking generation-status" role="status">{stopping&&<LoaderCircle size={13} className="term-spin"/>}{generationStatus}</div>}<div ref={endRef} />
       </section>}
