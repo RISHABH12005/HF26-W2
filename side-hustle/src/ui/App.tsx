@@ -987,7 +987,6 @@ export default function App() {
           <div className="usage-detail"><span>Reported / estimated API cost</span><strong>{formatUsd(totals.spend)}</strong></div>
           {totals.unknownRequests > 0 && <p className="term-settings-note">{totals.unknownRequests} requests have unknown costs; excluded from total.</p>}
           <p className="term-settings-note">Counts cover only requests recorded in this local data folder. They do not include usage in other apps or devices. No manual budget or token target needed.</p>
-          <button type="button" className="use-model-button" onClick={() => setSettingsTab("connection")}>Back to connection</button>
         </>}
       </div></>}
       {palette === "search" && <div className="history-panel">

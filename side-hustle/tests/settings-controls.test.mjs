@@ -66,3 +66,12 @@ test("settings usage visualization is based on real counts and navigation stays 
   assert.match(app,/100\*totals.outputTokens\/tokenCount/);
   assert.match(app,/No percentage will be invented/);
 });
+
+test("usage settings rely on the tabs rather than a redundant back button",()=>{
+  const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+  assert.doesNotMatch(app,/Back to connection/);
+  const nav=SettingsTabs({active:"usage",tokenCount:0,onChange(){}});
+  const buttons=all(nav).filter(x=>x.type==="button");
+  assert.equal(buttons.length,3);
+  assert.deepEqual(buttons.map(x=>x.props["aria-selected"]),[false,false,true]);
+});
