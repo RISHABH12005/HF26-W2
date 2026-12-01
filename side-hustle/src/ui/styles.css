@@ -612,3 +612,43 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
  .workspace-view-tabs button{padding:5px;font-size:11px;gap:3px}
  .workspace-pdf-toolbar{gap:3px;padding:5px;flex-wrap:wrap}
 }
+
+/* Workspace occupies the viewport; chat dialogs retain their existing layout. */
+.term-overlay.workspace-fullscreen{padding:0;inset:0;background:#101115;backdrop-filter:none;align-items:stretch;justify-content:stretch}
+.term-overlay.workspace-fullscreen .term-palette.workspace{width:100%;max-width:none;height:100dvh;max-height:none;min-height:0;border:0;border-radius:0;box-shadow:none;overflow:hidden}
+.workspace-fullscreen .workspace-upgraded{height:100%;min-height:0}
+.workspace-fullscreen .workspace-upgraded .term-workspace-body{grid-template-columns:minmax(190px,270px) minmax(0,1fr)}
+.workspace-fullscreen .workspace-explorer-head{gap:7px;padding:9px 10px;min-height:44px}
+.workspace-fullscreen .workspace-explorer-head strong{margin-right:auto}
+.workspace-fullscreen .workspace-explorer-head small{white-space:nowrap}
+.workspace-fullscreen .workspace-root-label{display:flex;align-items:center;gap:7px;padding:8px 13px;color:#b9bbc3;font-size:12px}
+.workspace-root-label svg{color:#d7a182;flex-shrink:0}
+.workspace-root-label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-fullscreen .term-file-tree-entry.opened:not(.active){background:#202127;color:#c7c8d0}
+.workspace-fullscreen .term-file-tree-entry.active{border-color:#76523e;background:#342922;color:#f5be9e}
+.workspace-fullscreen .workspace-drag-overlay{inset:8px}
+.workspace-context-menu{position:fixed;z-index:60;width:min(246px,calc(100vw - 12px));max-height:calc(100dvh - 12px);overflow:auto;padding:5px;border:1px solid #3c3d45;border-radius:9px;background:#202127;color:#e4e4e8;box-shadow:0 10px 35px #0009;font-size:13px}
+.workspace-menu-caption{padding:7px 10px 8px;color:#999da7;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid #373942;margin-bottom:4px}
+.workspace-context-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:33px;padding:6px 9px;border:0;border-radius:5px;background:transparent;color:#cdd0d9;text-align:left;font-size:13px}
+.workspace-context-menu button svg{flex-shrink:0;color:#aaaeb7}
+.workspace-context-menu button:hover,.workspace-context-menu button:focus-visible{background:#362b25;color:#f5c2a6;outline:none}
+.workspace-context-menu button.danger,.workspace-context-menu button.danger svg{color:#efa19a}
+.workspace-context-menu button.danger:hover,.workspace-context-menu button.danger:focus-visible{background:#432a2a}
+.workspace-context-menu button:disabled{opacity:.42;cursor:default}
+.workspace-menu-divider{border-top:1px solid #373942;margin-top:4px;padding-top:4px}
+.workspace-delete-overlay{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:#0009;z-index:70;backdrop-filter:blur(3px)}
+.workspace-delete-dialog{width:min(100%,420px);padding:23px;border:1px solid #45434a;border-radius:12px;background:#1c1d22;color:#e2e3e8;box-shadow:0 12px 40px #0009}
+.workspace-delete-dialog>svg{color:#ed9089}
+.workspace-delete-dialog h2{font-size:19px;margin:9px 0}
+.workspace-delete-dialog p{font-size:14px;color:#bfc0c9;line-height:1.6;overflow-wrap:anywhere;margin:0 0 22px}
+.workspace-delete-dialog>div{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.workspace-delete-dialog button{padding:9px 14px;border:1px solid #484951;border-radius:6px;background:#2b2c32;color:#e4e5e9;font-size:13px}
+.workspace-delete-dialog button.workspace-delete-confirm{border-color:#ad5b56;background:#713a38;color:#fff0ed}
+.workspace-delete-dialog button:hover{filter:brightness(1.15)}
+@media(max-width:640px){
+ .workspace-fullscreen .workspace-upgraded .term-workspace-body{grid-template-columns:minmax(115px,34%) minmax(0,1fr)}
+ .workspace-fullscreen .workspace-explorer-head{padding:7px 4px;gap:3px}
+ .workspace-fullscreen .workspace-root-label{padding:6px;font-size:10px}
+ .workspace-fullscreen .workspace-explorer-head small{display:none}
+ .workspace-fullscreen .workspace-explorer-head .workspace-icon-button{padding:3px}
+}

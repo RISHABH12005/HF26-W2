@@ -14,6 +14,12 @@ class Dir {
     const item=this.children.get(name);if(item.kind!=="file")throw new DOMException("not file","TypeMismatchError");return item;
   }
   async *entries(){yield* this.children.entries();}
+  async removeEntry(name,{recursive=false}={}){
+    if(!this.children.has(name))throw notFound();
+    const item=this.children.get(name);
+    if(item.kind==="directory"&&item.children.size&&!recursive)throw Error("not empty");
+    this.children.delete(name);
+  }
 }
 class DiskFile {
   kind="file"; value=new Blob([]);
@@ -74,4 +80,23 @@ test("workspace imports binary PDFs/images byte-for-byte without overwriting, an
   assert.equal(files.find(f=>f.path==="main.py").content,"print('hello')");
   await assert.rejects(importWorkspaceFile(folder,"../outside.txt",new Blob(["bad"])),/relative workspace path/);
   await assert.rejects(importWorkspaceFile(folder,"huge.pdf",new Blob([new Uint8Array(26*1024*1024)])),/25 MiB/);
+});
+
+
+test("workspace deletion removes only the explicitly selected file or confirmed folder",async()=>{
+  const {deleteWorkspaceEntry}=await import("../src/ui/device-storage.ts");
+  const folder=new Dir();
+  const rootFile=await folder.getFileHandle("side-hustle-data.json",{create:true});
+  rootFile.value=new Blob(["keep"]);
+  await saveFile(folder,"project/a.txt","a",true);
+  await saveFile(folder,"project/b.txt","b",true);
+  await saveFile(folder,"other.txt","c",true);
+  await deleteWorkspaceEntry(folder,"project/a.txt","file");
+  assert.deepEqual((await listWorkspace(folder)).files.map(f=>f.path).sort(),["other.txt","project/b.txt"]);
+  await assert.rejects(deleteWorkspaceEntry(folder,"project","file"),/not file/);
+  await assert.rejects(deleteWorkspaceEntry(folder,"../side-hustle-data.json","file"),/relative workspace path/);
+  await assert.rejects(deleteWorkspaceEntry(folder,"","folder"),/relative workspace path/);
+  await deleteWorkspaceEntry(folder,"project","folder");
+  assert.deepEqual((await listWorkspace(folder)).files.map(f=>f.path),["other.txt"]);
+  assert.equal(await rootFile.value.text(),"keep");
 });

@@ -1,5 +1,5 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { ArrowUp, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2 } from "lucide-react";
 
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest } from "./ollama";
@@ -9,10 +9,11 @@ import { bridgeRequest, retrieveSources, type Source } from "./tools";
 import { commands, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
 import { readHistory, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
 import { SlashMenu } from "./SlashMenu";
-import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile } from "./device-storage";
+import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry } from "./device-storage";
 import {type WorkspaceFile, fileColor, fileLabel, isMarkdown} from "./workspace-files";
 import {captureDrop, selectedFiles, type ImportEntry} from "./workspace-import";
 import WorkspacePreview from "./WorkspacePreview";
+import WorkspaceContextMenu, {type MenuPosition, type WorkspaceTarget, type MenuAction} from "./WorkspaceContextMenu";
 const WorkspaceEditor=lazy(()=>import("./WorkspaceEditor"));
 type WorkspaceNode = { name: string; path: string; kind: "file" | "folder"; children?: WorkspaceNode[] };
 function buildWorkspaceTree(files: WorkspaceFile[], folderPaths: string[]): WorkspaceNode[] {
@@ -58,12 +59,14 @@ function buildWorkspaceTree(files: WorkspaceFile[], folderPaths: string[]): Work
   return roots;
 }
 
-function WorkspaceTree({ nodes, expandedFolders, activeFilePath, onToggle, onSelect, onImport }: {
+function WorkspaceTree({ nodes, expandedFolders, activeFilePath, selectedPath, onToggle, onSelect, onImport, onContext }: {
   nodes: WorkspaceNode[];
   expandedFolders: Set<string>;
   activeFilePath: string;
+  selectedPath: string;
   onToggle: (path: string) => void;
-  onSelect: (path: string) => void;
+  onSelect: (node: WorkspaceNode) => void;
+  onContext:(target:WorkspaceTarget,x:number,y:number)=>void;
   onImport: (data:DataTransfer,path:string)=>void;
 }) {
   if (!nodes.length) return <div className="term-file-tree-empty">This folder is empty.</div>;
@@ -73,10 +76,18 @@ function WorkspaceTree({ nodes, expandedFolders, activeFilePath, onToggle, onSel
     return <li key={node.path}>
       <button
         type="button"
-        className={"term-file-tree-entry" + (node.path === activeFilePath ? " active" : "")}
+        className={"term-file-tree-entry" + (node.path === selectedPath ? " active" : "") + (node.path===activeFilePath?" opened":"")}
         aria-expanded={isFolder ? isExpanded : undefined}
         title={node.path}
-        onClick={() => isFolder ? onToggle(node.path) : onSelect(node.path)}
+        aria-pressed={node.path===selectedPath}
+        onClick={() => onSelect(node)}
+        onDoubleClick={()=>{if(isFolder)onToggle(node.path);}}
+        onContextMenu={event=>{event.preventDefault();event.stopPropagation();onContext(node,event.clientX,event.clientY);}}
+        onKeyDown={event=>{
+          if(event.key==="ContextMenu"||(event.shiftKey&&event.key==="F10")){event.preventDefault();event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();onContext(node,rect.left+15,rect.bottom);}
+          if(isFolder&&event.key==="ArrowRight"&&!isExpanded){event.preventDefault();onToggle(node.path);}
+          if(isFolder&&event.key==="ArrowLeft"&&isExpanded){event.preventDefault();onToggle(node.path);}
+        }}
         onDragOver={event=>{if(isFolder && event.dataTransfer.types.includes("Files")){event.preventDefault();event.stopPropagation();event.currentTarget.classList.add("drop-target");}}}
         onDragLeave={event=>event.currentTarget.classList.remove("drop-target")}
         onDrop={event=>{if(isFolder){event.preventDefault();event.stopPropagation();event.currentTarget.classList.remove("drop-target");onImport(event.dataTransfer,node.path);}}}
@@ -90,6 +101,8 @@ function WorkspaceTree({ nodes, expandedFolders, activeFilePath, onToggle, onSel
         nodes={node.children || []}
         expandedFolders={expandedFolders}
         activeFilePath={activeFilePath}
+        selectedPath={selectedPath}
+        onContext={onContext}
         onToggle={onToggle}
         onSelect={onSelect}
         onImport={onImport}
@@ -141,7 +154,12 @@ export default function App() {
   const [fileSearch,setFileSearch]=useState("");
   const [importing,setImporting]=useState(false);
   const [dragOver,setDragOver]=useState(false);
-  const [explorerOpen,setExplorerOpen]=useState(true);
+  const [selectedWorkspacePath,setSelectedWorkspacePath]=useState("");
+  const [workspaceMenu,setWorkspaceMenu]=useState<MenuPosition|null>(null);
+  const [deleteTarget,setDeleteTarget]=useState<WorkspaceTarget|null>(null);
+  const [entryParent,setEntryParent]=useState("");
+  const [importTarget,setImportTarget]=useState("");
+  const [deleting,setDeleting]=useState(false);
   const [previewFile,setPreviewFile]=useState<File|null>(null);
   const [previewError,setPreviewError]=useState("");
   const importRef=useRef<HTMLInputElement>(null);
@@ -149,7 +167,7 @@ export default function App() {
 
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
-  const workspaceBusy=loadingFiles || savingFile || importing;
+  const workspaceBusy=loadingFiles || savingFile || importing || deleting;
   const [palette, setPalette] = useState<"commands" | "models" | "agents" | "settings" | "search" | "files" | "tools" | "help" | null>(null);
   const [query, setQuery] = useState("");
   const [activeCommandIndex, setActiveCommandIndex] = useState(0);
@@ -189,7 +207,7 @@ export default function App() {
     setHistory(data.history); setUsage(data.usage); setLastUsages(data.lastUsages); setSessionSources(data.sessionSources);
     const active=data.history.find(s=>s.id===data.activeId);
     setHistoryId(active?.id || ""); setMessages(active?.messages || []); setSessionTitle(active?.title || "");
-    setSources(data.sources); setSessionId(""); setInput(""); setWorkspaceFiles([]); setWorkspaceFolders([]); setPreviewFile(null); setFileSearch("");
+    setSources(data.sources); setSessionId(""); setInput(""); setWorkspaceFiles([]); setWorkspaceFolders([]); setPreviewFile(null); setFileSearch("");setSelectedWorkspacePath("");setWorkspaceMenu(null);setDeleteTarget(null);
     setActiveFilePath(""); setDraftFileContent(""); setCreatingEntry(null);
   }
   function legacyData(data:DeviceData) {
@@ -281,7 +299,12 @@ export default function App() {
       const shortcut = shortcutCommand(e);
       if (shortcut) { e.preventDefault(); if (!e.repeat) runCommand(shortcut.id); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); if (!e.repeat) openCommands(); }
-      if (e.key === "Escape") { setPalette(null); setSlashDismissed(true); }
+      if (e.key === "Escape") {
+        if(palette==="files"&&deleteTarget){e.preventDefault();setDeleteTarget(null);return;}
+        if(palette==="files"&&workspaceMenu){e.preventDefault();setWorkspaceMenu(null);return;}
+        if(palette==="files"&&creatingEntry){e.preventDefault();setCreatingEntry(null);return;}
+        setPalette(null); setSlashDismissed(true);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -400,6 +423,7 @@ export default function App() {
       const data = await listWorkspace(store.folder);
       setWorkspaceFiles(data.files);
       setWorkspaceFolders(data.folders);
+      if(!data.files.some(f=>f.path===selectedWorkspacePath)&&!data.folders.includes(selectedWorkspacePath))setSelectedWorkspacePath("");
       if(!draftDirty){
         const current=data.files.find(f=>f.path===activeFilePath);
         if(current)setDraftFileContent(current.content);else setActiveFilePath("");
@@ -413,6 +437,7 @@ export default function App() {
   function openFiles() {
     if (!requireStorage()) return;
     setPalette("files");
+    setWorkspaceMenu(null);setDeleteTarget(null);setCreatingEntry(null);
     setQuery("");
     void loadWorkspace();
   }
@@ -430,11 +455,16 @@ export default function App() {
       case "help": setPalette("help"); break;
     }
   }
+  function selectWorkspaceNode(node:WorkspaceNode) {
+    setWorkspaceMenu(null);
+    setSelectedWorkspacePath(node.path);
+    if(node.kind==="file")selectWorkspaceFile(node.path);
+  }
   function selectWorkspaceFile(path: string) {
     const file = workspaceFiles.find(entry => entry.path === path);
     if (!file || path===activeFilePath || workspaceBusy) return;
     if(draftDirty){setFileError("Save or discard your current edit before opening another file.");return;}
-    setActiveFilePath(file.path);
+    setSelectedWorkspacePath(file.path);setActiveFilePath(file.path);
     setDraftFileContent(file.content);
     setFileError("");
   }
@@ -470,8 +500,9 @@ export default function App() {
   }
   async function createWorkspaceEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const path = entryPath.trim();
-    if (!path || workspaceBusy || !requireStorage() || !store) return;
+    const name = entryPath.trim();
+    const path = entryParent?entryParent+"/"+name:name;
+    if (!name || workspaceBusy || !requireStorage() || !store) return;
     if(draftDirty){setFileError("Save or discard the current edit before creating a new entry.");return;}
     setSavingFile(true);
     setFileError("");
@@ -482,10 +513,11 @@ export default function App() {
       const data = await listWorkspace(store.folder);
       setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
       if (isFolder) {
-        expandWorkspacePath(path);
+        expandWorkspacePath(path+"/child");
+        setSelectedWorkspacePath(path);
         notify("Folder created");
       } else {
-        setActiveFilePath(path);
+        setActiveFilePath(path);setSelectedWorkspacePath(path);
         setDraftFileContent("");
         expandWorkspacePath(path);
         notify("File created");
@@ -514,11 +546,58 @@ export default function App() {
       setExpandedFolders(current=>new Set([...current,...data.folders]));
       if(count)notify(count+" file"+(count===1?"":"s")+" imported");
       if(failed.length)setFileError(failed.length+" entries skipped. "+failed.slice(0,3).join(" · "));
-      if(!draftDirty&&!activeFilePath&&data.files.length){const first=data.files[0];setActiveFilePath(first.path);setDraftFileContent(first.content);}
+      if(!draftDirty&&!activeFilePath&&data.files.length){const first=data.files[0];setActiveFilePath(first.path);setSelectedWorkspacePath(first.path);setDraftFileContent(first.content);}
     }catch(e){setFileError(e instanceof Error?e.message:"Import failed.");}
     finally{setImporting(false);}
   }
   function dropFiles(data:DataTransfer,target=""){if(!workspaceBusy)void importEntries(captureDrop(data),target);}
+  function showWorkspaceMenu(target:WorkspaceTarget,x:number,y:number) {
+    if(deleteTarget)return;
+    setWorkspaceMenu({target,x,y});
+  }
+  function beginCreate(kind:"file"|"folder",parentPath:string) {
+    setEntryParent(parentPath);setEntryPath("");setCreatingEntry(kind);setFileError("");
+  }
+  function openImport(parentPath="") {setImportTarget(parentPath);importRef.current?.click();}
+  function askDelete(target:WorkspaceTarget) {
+    if(target.kind==="root"||workspaceBusy)return;
+    if(draftDirty&&(activeFilePath===target.path||activeFilePath.startsWith(target.path+"/"))){
+      setFileError("Save or discard the current edit before deleting it.");return;
+    }
+    setDeleteTarget(target);
+  }
+  async function confirmDelete() {
+    const target=deleteTarget;
+    if(!target || target.kind==="root" || workspaceBusy || !requireStorage() || !store)return;
+    setDeleteTarget(null);setDeleting(true);setFileError("");
+    const matches=(path:string)=>path===target.path||(target.kind==="folder"&&path.startsWith(target.path+"/"));
+    try {
+      await deleteWorkspaceEntry(store.folder,target.path,target.kind);
+      setWorkspaceFiles(current=>current.filter(file=>!matches(file.path)));
+      setWorkspaceFolders(current=>current.filter(path=>!matches(path)));
+      setExpandedFolders(current=>new Set([...current].filter(path=>!matches(path))));
+      if(matches(activeFilePath)){setActiveFilePath("");setDraftFileContent("");setPreviewFile(null);}
+      if(matches(selectedWorkspacePath))setSelectedWorkspacePath("");
+      notify(target.kind==="folder"?"Folder deleted":"File deleted");
+    }catch(e){setFileError(e instanceof Error?e.message:"Delete failed.");}
+    finally{setDeleting(false);}
+  }
+  function workspaceActions(target:WorkspaceTarget):MenuAction[] {
+    const folder=target.kind==="folder"?target.path:target.kind==="file"?target.path.split("/").slice(0,-1).join("/"):"";
+    const actions:MenuAction[]=[];
+    if(target.kind==="file")actions.push({label:"Open file / Preview",icon:<FileText size={15}/>,run:()=>selectWorkspaceFile(target.path),disabled:workspaceBusy});
+    if(target.kind==="folder")actions.push({label:expandedFolders.has(target.path)?"Collapse folder":"Open folder",icon:<FolderOpen size={15}/>,run:()=>{setSelectedWorkspacePath(target.path);toggleWorkspaceFolder(target.path);},disabled:workspaceBusy});
+    actions.push(
+      {label:"New file",icon:<FilePlus size={15}/>,run:()=>beginCreate("file",folder),disabled:workspaceBusy},
+      {label:"New folder",icon:<FolderPlus size={15}/>,run:()=>beginCreate("folder",folder),disabled:workspaceBusy},
+      {label:"Import files…",icon:<Upload size={15}/>,run:()=>openImport(folder),disabled:workspaceBusy},
+      {label:"Refresh files",icon:<RefreshCw size={15}/>,run:()=>void loadWorkspace(),disabled:workspaceBusy,divider:true}
+    );
+    if(target.kind==="root")actions.push({label:"Open storage settings",icon:<FolderOpen size={15}/>,run:openStorage,disabled:workspaceBusy});
+    else actions.push({label:target.kind==="folder"?"Delete folder…":"Delete file…",icon:<Trash2 size={15}/>,run:()=>askDelete(target),danger:true,disabled:workspaceBusy,divider:true});
+    actions.push({label:"Back to chat",icon:<ArrowLeft size={15}/>,run:()=>setPalette(null),divider:true});
+    return actions;
+  }
   const activeFile = workspaceFiles.find(file => file.path === activeFilePath);
   useEffect(()=>{
     setPreviewFile(null);setPreviewError("");
@@ -659,8 +738,8 @@ export default function App() {
       </section>}
     </main>
     {messages.length > 0 && <footer className="term-footer"><form className="term-composer" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={2} /><div className="term-input-bottom"><button type="button" className="term-mode" onClick={() => setMode(v => v === "Build" ? "Plan" : "Build")}><span className="term-agent-dot" /> {mode} <ChevronDown size={11} /></button>{models.length > 1 ? <button type="button" className="term-model" title={model} onClick={() => setPalette("models")}>{model} <ChevronDown size={11} /></button> : model && <span className="term-model-label" title={model}>{model}</span>}<span className="term-footer-spacer" /><span className="term-enter-hint"><kbd>Enter</kbd> send</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form><div className="term-footer-meta"><span><GitBranch size={11} /> main</span><span>{provider ? "● Connected" : "○ Not connected"}</span><button onClick={openCommands}><Command size={11} /> Commands</button></div></footer>}
-    {palette && <div className="term-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
-      <div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "agents" ? "Select agent" : palette === "settings" ? "Settings" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>
+    {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
+      {palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "agents" ? "Select agent" : palette === "settings" ? "Settings" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "agents" && <div className="term-palette-list">{["Build", "Plan"].map(m => <button key={m} onClick={() => { setMode(m as "Build" | "Plan"); setPalette(null); }}><span className="term-command-icon">›</span><span><strong>{m}</strong><small>{m === "Build" ? "Implement and solve tasks" : "Analyze and propose a plan"}</small></span>{m === mode && <span className="term-orange">✓</span>}</button>)}</div>}
@@ -774,40 +853,36 @@ export default function App() {
         onDragOver={event=>{if(event.dataTransfer.types.includes("Files")){event.preventDefault();setDragOver(true);event.dataTransfer.dropEffect="copy";}}}
         onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setDragOver(false);}}
         onDrop={event=>{event.preventDefault();setDragOver(false);dropFiles(event.dataTransfer);}}>
-        <div className="term-workspace-toolbar">
-          <div><button className="workspace-icon-button" title="Toggle file explorer" aria-label="Toggle file explorer" onClick={()=>setExplorerOpen(v=>!v)}><PanelLeft size={17}/></button><span title={store?.folder.name+"/workspace"}>{store?.folder.name}/workspace</span><span className="workspace-local-badge">LOCAL</span></div>
-          <input ref={importRef} type="file" multiple hidden onChange={event=>{try{if(event.currentTarget.files)void importEntries(selectedFiles(event.currentTarget.files));}catch(e){setFileError(e instanceof Error?e.message:"Import failed.");}event.currentTarget.value="";}}/>
-          <button type="button" disabled={workspaceBusy} onClick={()=>importRef.current?.click()}><Upload size={15}/> <span>{importing?"Importing…":"Import"}</span></button>
-          <button type="button" disabled={workspaceBusy} onClick={()=>void loadWorkspace()} title="Refresh files" aria-label="Refresh files"><RefreshCw size={15}/></button>
-          <button type="button" disabled={workspaceBusy} onClick={() => { setCreatingEntry("file"); setEntryPath(""); setFileError(""); }}><Plus size={14} /> <span>File</span></button>
-          <button type="button" disabled={workspaceBusy} onClick={() => { setCreatingEntry("folder"); setEntryPath(""); setFileError(""); }}><Plus size={14} /> <span>Folder</span></button>
-        </div>
+        <input ref={importRef} type="file" multiple hidden onChange={event=>{try{if(event.currentTarget.files)void importEntries(selectedFiles(event.currentTarget.files),importTarget);}catch(e){setFileError(e instanceof Error?e.message:"Import failed.");}event.currentTarget.value="";}}/>
         {creatingEntry && <form className="term-workspace-create" onSubmit={event => void createWorkspaceEntry(event)}>
-          <label htmlFor="workspace-entry-path">New {creatingEntry} path</label>
+          <label htmlFor="workspace-entry-path">New {creatingEntry} in {entryParent||"workspace"}</label>
           <div><input id="workspace-entry-path" autoFocus value={entryPath} onChange={event => setEntryPath(event.target.value)} placeholder={creatingEntry === "folder" ? "src/components" : "src/components/App.tsx"} /><button type="submit" disabled={!entryPath.trim()||workspaceBusy}>Create</button><button type="button" onClick={() => setCreatingEntry(null)}>Cancel</button></div>
         </form>}
         {fileError && <div className="term-workspace-error" role="alert">{fileError}<button className="workspace-icon-button" onClick={()=>setFileError("")} aria-label="Dismiss file error"><X size={14}/></button></div>}
-        <div className={"term-workspace-body"+(!explorerOpen?" explorer-hidden":"")}>
-          {explorerOpen&&<aside className="workspace-explorer">
-            <div className="workspace-explorer-head"><strong>EXPLORER</strong><small>{workspaceFiles.length} files</small></div>
+        <div className="term-workspace-body">
+          <aside className="workspace-explorer" onContextMenu={event=>{if(event.target instanceof HTMLInputElement)return;event.preventDefault();showWorkspaceMenu({kind:"root",path:""},event.clientX,event.clientY);}}>
+            <div className="workspace-explorer-head"><button className="workspace-icon-button" aria-label="Back to chat" title="Back to chat (Esc)" onClick={()=>setPalette(null)}><ArrowLeft size={17}/></button><strong>EXPLORER</strong><small>{workspaceFiles.length} files</small><button className="workspace-icon-button" aria-label="Workspace actions" title="Workspace actions" onClick={event=>{const rect=event.currentTarget.getBoundingClientRect();showWorkspaceMenu({kind:"root",path:""},rect.left,rect.bottom);}}><MoreHorizontal size={18}/></button></div>
+            <div className="workspace-root-label" title={store?.folder.name+"/workspace"}><FolderOpen size={14}/><span>{store?.folder.name}/workspace</span></div>
             <label className="workspace-search"><Search size={14}/><input aria-label="Filter workspace files" placeholder="Filter files…" value={fileSearch} onChange={e=>setFileSearch(e.target.value)}/>{fileSearch&&<button className="workspace-icon-button" aria-label="Clear filter" onClick={()=>setFileSearch("")}><X size={13}/></button>}</label>
             <div className="term-file-tree" aria-label="Workspace files">
-              {loadingFiles ? <div className="term-file-tree-empty">Loading files...</div> : <WorkspaceTree nodes={workspaceTree} expandedFolders={displayedFolders} activeFilePath={activeFilePath} onToggle={toggleWorkspaceFolder} onSelect={selectWorkspaceFile} onImport={dropFiles}/>}
+              {loadingFiles ? <div className="term-file-tree-empty">Loading files...</div> : <WorkspaceTree nodes={workspaceTree} expandedFolders={displayedFolders} activeFilePath={activeFilePath} selectedPath={selectedWorkspacePath} onToggle={toggleWorkspaceFolder} onSelect={selectWorkspaceNode} onImport={dropFiles} onContext={showWorkspaceMenu}/>}
             </div>
-            <button className="workspace-drop-hint" disabled={workspaceBusy} onClick={()=>importRef.current?.click()}><Upload size={17}/><strong>Drop files here</strong><small>or click to import · 25 MiB/file</small></button>
-          </aside>}
+            <button className="workspace-drop-hint" disabled={workspaceBusy} onClick={()=>openImport()}><Upload size={17}/><strong>Drop files here</strong><small>or click to import · 25 MiB/file</small></button>
+          </aside>
           <div className="term-file-editor">
             {activeFile ? <>
               <div className="term-file-editor-head"><span style={{color:fileColor(activeFile.path)}}><FileCode2 size={16}/></span><span title={activeFile.path}>{activeFile.path}</span>{draftDirty&&<span className="workspace-unsaved">● Unsaved</span>}<span className="workspace-file-type">{fileLabel(activeFile.path)}</span>
               {!activeFile.kind&&<><button type="button" disabled={!draftDirty||workspaceBusy} className="workspace-discard" onClick={()=>{setDraftFileContent(activeFile.content);setFileError("");}}>Discard</button><button type="button" onClick={() => void saveWorkspaceFile()} disabled={!draftDirty||workspaceBusy}><Save size={13} /> {savingFile ? "Saving..." : "Save"}</button></>}</div>
               {activeFile.kind?<WorkspacePreview key={activeFile.path} entry={activeFile} file={previewFile} error={previewError}/>:<Suspense fallback={<div className="term-file-editor-empty">Loading code editor…</div>}><WorkspaceEditor key={activeFile.path} path={activeFile.path} value={draftFileContent} onChange={setDraftFileContent} onSave={()=>void saveWorkspaceFile()}/></Suspense>}
               <div className="term-file-context-hint">{activeFile.kind?"Preview only · use Tools & sources to extract text for AI.":"Selected text file is included as context in your next chat."}</div>
-            </> : <div className="workspace-welcome"><div className="workspace-empty-icon"><FolderOpen size={33}/></div><h2>Your local workspace</h2><p>Open a file from the explorer, create a new file, or drop documents and code here.</p><button disabled={workspaceBusy} onClick={()=>importRef.current?.click()}><Upload size={16}/> Import files</button><div className="workspace-feature-list"><span>Code highlighting</span><span>Markdown preview</span><span>PDF viewer</span></div></div>}
+            </> : <div className="workspace-welcome" onContextMenu={event=>{event.preventDefault();showWorkspaceMenu({kind:"root",path:""},event.clientX,event.clientY);}}><div className="workspace-empty-icon"><FolderOpen size={33}/></div><h2>Your local workspace</h2><p>Left-click to select files. Right-click the explorer or a folder for file actions.</p><button disabled={workspaceBusy} onClick={()=>openImport()}><Upload size={16}/> Import files</button><div className="workspace-feature-list"><span>Code highlighting</span><span>Markdown preview</span><span>PDF viewer</span></div></div>}
           </div>
         </div>
+        {workspaceMenu&&<WorkspaceContextMenu position={workspaceMenu} actions={workspaceActions(workspaceMenu.target)} close={()=>setWorkspaceMenu(null)}/>}
+        {deleteTarget&&<div className="workspace-delete-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)setDeleteTarget(null);}}><section role="alertdialog" aria-modal="true" aria-labelledby="workspace-delete-title" className="workspace-delete-dialog"><Trash2 size={23}/><h2 id="workspace-delete-title">Delete {deleteTarget.kind}?</h2><p><strong>{deleteTarget.path}</strong> {deleteTarget.kind==="folder"?"and all its contents will be permanently removed from your local workspace.":"will be permanently removed from your local workspace."}</p><div><button autoFocus onClick={()=>setDeleteTarget(null)}>Cancel</button><button className="workspace-delete-confirm" onClick={()=>void confirmDelete()}>Delete {deleteTarget.kind}</button></div></section></div>}
         {dragOver&&<div className="workspace-drag-overlay"><Upload size={30}/><strong>Drop to import into workspace</strong><span>Files stay on your device</span></div>}
       </div>}
-      <div className="term-palette-bottom">{palette === "commands" ? <><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></> : <span><kbd>esc</kbd> close</span>}</div>
+      {palette!=="files"&&<div className="term-palette-bottom">{palette === "commands" ? <><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> select</span><span><kbd>esc</kbd> close</span></> : <span><kbd>esc</kbd> close</span>}</div>}
     </section></div>}
     {toast && <div className="term-toast">{toast}</div>}
   </div>;

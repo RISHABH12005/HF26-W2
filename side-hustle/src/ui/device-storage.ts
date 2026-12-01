@@ -167,3 +167,11 @@ export async function archiveAttachment(folder:DeviceFolder,file:File) {
   const name=crypto.randomUUID()+"-"+file.name.replace(/[^a-zA-Z0-9._-]/g,"_").slice(-150);
   await write(await dir.getFileHandle(name,{create:true}),file);
 }
+
+// Called only after the user explicitly confirms removal. Never permit deleting the workspace root.
+export async function deleteWorkspaceEntry(folder:DeviceFolder,path:string,kind:"file"|"folder") {
+  const {dir,name}=await parent(folder,path,false);
+  if(kind==="folder") await dir.getDirectoryHandle(name);
+  else await dir.getFileHandle(name);
+  await dir.removeEntry(name,{recursive:kind==="folder"});
+}
