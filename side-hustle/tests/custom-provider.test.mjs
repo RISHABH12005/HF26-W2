@@ -94,3 +94,12 @@ test("only explicit valid destinations can connect, without cross-provider crede
   assert.equal(configuredDestination("compatible","Example","https://example.com/v1").base,"https://example.com/v1");
   assert.equal(configuredDestination("compatible","","invalid"),null);
 });
+
+test("Ollama Cloud is detected by name and official API URL, never by look-alike URLs",()=>{
+  for(const input of ["Ollama","ollama cloud","https://ollama.com","https://ollama.com/v1/","https://ollama.com/api"]){
+    const d=destinationFromInput(input);assert.deepEqual(d,{kind:"ollama-cloud",label:"Ollama Cloud",base:"https://ollama.com/api"});
+    assert.equal(canConnectApi(d,"example-token"),true);
+  }
+  assert.equal(destinationFromInput("https://ollama.com.evil.test/v1").kind,"compatible");
+  assert.equal(destinationFromInput("http://localhost:11434/v1").kind,"compatible");
+});

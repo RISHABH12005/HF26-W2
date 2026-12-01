@@ -276,3 +276,11 @@ test("migration keeps old JSON intact until password encryption succeeds, never 
   await fresh.enableEncryption(latest,password);
   assert.deepEqual(await new DeviceStore(folder).load(password,true),external);
 });
+
+test("saved Ollama Cloud custom endpoints migrate to the hosted integration without saving credentials",()=>{
+  const d=data();d.settings.provider="compatible";d.settings.providerLabel="ollama.com";d.settings.compatibleUrl="https://ollama.com/v1";d.settings.apiKey="secret";
+  const settings=decodeData(d).settings;
+  assert.equal(settings.provider,"ollama-cloud");assert.equal(settings.compatibleUrl,"https://ollama.com/api");assert.equal(settings.apiKey,undefined);
+  d.settings.compatibleUrl="https://ollama.com.evil.test/v1";
+  assert.equal(decodeData(d).settings.provider,"compatible");
+});

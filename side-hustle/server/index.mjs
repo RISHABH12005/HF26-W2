@@ -63,7 +63,7 @@ function estimateCost(provider, model, inputTokens, outputTokens) {
   if (!rate || !Number.isFinite(inputTokens) || !Number.isFinite(outputTokens)) return null;
   return (inputTokens * rate.inputPerMillion + outputTokens * rate.outputPerMillion) / 1_000_000;
 }
-const CLOUD_PROVIDERS = ["openai", "anthropic", "google", "openrouter"];
+const CLOUD_PROVIDERS = ["openai", "anthropic", "google", "openrouter", "ollama-cloud"];
 const nonnegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
 function openRouterPrice(pricing) {
   const parse = value => typeof value === "string" && value.trim() !== "" && nonnegative(Number(value)) ? Number(value) : nonnegative(value) ? value : null;
@@ -78,6 +78,11 @@ async function openRouterQuota(apiKey) {
   if (!data || typeof data !== "object") throw new Error("Invalid OpenRouter key response");
   return {limit:nonnegative(data.limit)?data.limit:null,remaining:nonnegative(data.limit_remaining)?data.limit_remaining:null,
     reset:typeof data.limit_reset==="string"?data.limit_reset:null,freeTier:typeof data.is_free_tier==="boolean"?data.is_free_tier:null};
+}
+function ollamaCloudError(status,operation) {
+  if(status===401||status===403)return "Ollama Cloud rejected this API key. Check your Ollama account and create or copy a valid key.";
+  if(status===429)return "Ollama Cloud rate limit or account quota reached. Check your Ollama usage.";
+  return "Ollama Cloud could not complete the "+operation+". Check model availability and retry.";
 }
 function safeProviderStatus(status) {
   return status === 401 || status === 403 ? 401 : status === 429 ? 429 : 502;
@@ -101,14 +106,28 @@ app.post("/api/models", async (req,res) => {
     openai: {url:"https://api.openai.com/v1/models",headers:{Authorization:`Bearer ${apiKey}`}},
     anthropic: {url:"https://api.anthropic.com/v1/models?limit=1000",headers:{"x-api-key":apiKey,"anthropic-version":"2023-06-01"}},
     google: {url:"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",headers:{"x-goog-api-key":apiKey}},
-    openrouter: {url:"https://openrouter.ai/api/v1/models",headers:{Authorization:`Bearer ${apiKey}`}}
+    openrouter: {url:"https://openrouter.ai/api/v1/models",headers:{Authorization:`Bearer ${apiKey}`}},
+    "ollama-cloud": {url:"https://ollama.com/api/tags",headers:{Authorization:`Bearer ${apiKey}`}}
   };
   try {
     const quota = provider === "openrouter" ? await openRouterQuota(apiKey) : null;
+    // The public model catalog alone does not validate a key. Check a read-only,
+    // authenticated usage endpoint first so invalid credentials cannot look connected.
+    if(provider==="ollama-cloud"){
+      const auth=await fetch("https://ollama.com/api/usage?range=24h",{
+        headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(10000),cache:"no-store",redirect:"error"
+      });
+      if(!auth.ok)return res.status(safeProviderStatus(auth.status)).json({error:ollamaCloudError(auth.status,"key verification")});
+      const verified=await auth.json();
+      if(verified?.range!=="24h"||!verified.totals||typeof verified.totals!=="object")
+        return res.status(502).json({error:"Ollama Cloud returned an unexpected key-verification response."});
+    }
     const response = await fetch(requests[provider].url,{headers:requests[provider].headers,signal:AbortSignal.timeout(15000),cache:"no-store",redirect:"error"});
-    if (!response.ok) return res.status(safeProviderStatus(response.status)).json({error:"The provider rejected the API key or model-list request. Check the key and account access."});
+    if (!response.ok) return res.status(safeProviderStatus(response.status)).json({error:provider==="ollama-cloud"
+      ? ollamaCloudError(response.status,"model list")
+      : "The provider rejected the API key or model-list request. Check the key and account access."});
     const payload = await response.json();
-    const entries = provider === "google" ? payload.models : payload.data;
+    const entries = provider === "google" || provider === "ollama-cloud" ? payload.models : payload.data;
     const models = (Array.isArray(entries) ? entries : [])
       .map(entry => provider === "openrouter" ? {
         id:entry.id,label:entry.name || entry.id,
@@ -116,6 +135,10 @@ app.post("/api/models", async (req,res) => {
         livePrice:openRouterPrice(entry.pricing),
         free:typeof entry.id === "string" && entry.id.endsWith(":free"),
         requestPrice: Number(entry.pricing?.request || 0),
+      } : provider === "ollama-cloud" ? {
+        id:entry?.model || entry?.name,
+        label:entry?.name || entry?.model,
+        supported:!Array.isArray(entry?.capabilities) || entry.capabilities.includes("completion")
       } : provider === "google" ? {
         id:typeof entry.name === "string" ? entry.name.replace(/^models\//,"") : "",
         label:entry.displayName || entry.name,
@@ -132,12 +155,12 @@ app.post("/api/models", async (req,res) => {
         && payload.models.some(item => item.name === `models/${entry.id}` && item.supportedGenerationMethods?.includes("generateContent")))
       .map(({id,label,livePrice,free,requestPrice}) => {
         const price = provider === "openrouter" ? livePrice : getPrice(provider,id);
-        const billing = provider === "openrouter" && (free || (price?.inputPerMillion === 0 && price?.outputPerMillion === 0 && requestPrice === 0)) ? "free" : price ? "paid" : "unknown";
+        const billing = provider === "ollama-cloud" ? "cloud" : provider === "openrouter" && (free || (price?.inputPerMillion === 0 && price?.outputPerMillion === 0 && requestPrice === 0)) ? "free" : price ? "paid" : "unknown";
         return {id,label,price:price || null,billing};
       })
       .sort((a,b) => (provider === "openrouter" ? Number(b.billing === "free") - Number(a.billing === "free") : 0) || a.label.localeCompare(b.label));
     if (!models.length) return res.status(502).json({error:"The provider returned no text-generation models for this API key."});
-    res.json({models,quota});
+    res.json({models:provider==="ollama-cloud"?[...new Map(models.map(model=>[model.id,model])).values()]:models,quota});
   } catch (err) {
     res.status(safeProviderStatus(err?.status)).json({error:"Could not reach the provider. Check your connection and try again."});
   }
@@ -154,7 +177,7 @@ app.post("/api/chat", async (req,res) => {
   }
   const selectedProvider = provider;
   if (!CLOUD_PROVIDERS.includes(selectedProvider)) return res.status(400).json({error:"Choose a supported cloud provider."});
-  if(model!==undefined && (typeof model!=="string" || model.length>200 || !(selectedProvider === "openrouter" ? /^[A-Za-z0-9._:/-]+$/ : /^[A-Za-z0-9._:-]+$/).test(model))) return res.status(400).json({error:"Invalid model selection"});
+  if(model!==undefined && (typeof model!=="string" || model.length>200 || !(["openrouter","ollama-cloud"].includes(selectedProvider) ? /^[A-Za-z0-9._:/-]+$/ : /^[A-Za-z0-9._:-]+$/).test(model))) return res.status(400).json({error:"Invalid model selection"});
   const id = typeof sessionId==="string" ? sessionId : randomUUID();
   const selectedModel = model;
   if(!selectedModel) return res.status(400).json({error:"Select a model in Settings before sending a message."});
@@ -195,6 +218,18 @@ app.post("/api/chat", async (req,res) => {
       reportedCost = nonnegative(result.usage?.cost) ? result.usage.cost : null;
       signal.throwIfAborted();
       try { quota = await openRouterQuota(apiKey); } catch { /* Chat succeeded even if refreshing limits failed. */ }
+    } else if(selectedProvider==="ollama-cloud") {
+      const response = await fetch("https://ollama.com/api/chat", {
+        method:"POST",headers:{"content-type":"application/json",Authorization:`Bearer ${apiKey}`},
+        body:JSON.stringify({model:selectedModel,stream:false,messages:[
+          {role:"system",content:system},...history.slice(-12),{role:"user",content:message.trim()}
+        ]}),signal,cache:"no-store",redirect:"error"
+      });
+      if(!response.ok)return res.status(safeProviderStatus(response.status)).json({error:ollamaCloudError(response.status,"chat request")});
+      const result=await response.json();
+      answer=typeof result.message?.content==="string"?result.message.content:"";
+      inputTokens=result.prompt_eval_count;
+      outputTokens=result.eval_count;
     } else if(selectedProvider==="anthropic") {
       const response = await fetch("https://api.anthropic.com/v1/messages",{
         method:"POST",

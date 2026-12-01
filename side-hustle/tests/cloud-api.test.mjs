@@ -13,6 +13,19 @@ globalThis.fetch = async (url, opts) => {
   if (String(url).startsWith(base)) return originalFetch(url,opts);
   calls.push([url,opts]);
   assert.equal(opts.headers.Authorization, "Bearer " + key);
+  if (url==="https://ollama.com/api/usage?range=24h") {
+    assert.equal(opts.redirect,"error");assert.equal(opts.cache,"no-store");
+    return Response.json({range:"24h",totals:{request_count:0}});
+  }
+  if (url==="https://ollama.com/api/tags") {
+    assert.equal(opts.redirect,"error");assert.equal(opts.cache,"no-store");
+    return Response.json({models:[{name:"gemma4:31b",model:"gemma4:31b"},{name:"gemma4:31b"},{name:"embedding",capabilities:["embedding"]}]});
+  }
+  if (url==="https://ollama.com/api/chat") {
+    assert.equal(opts.redirect,"error");assert.equal(opts.cache,"no-store");
+    const body=JSON.parse(opts.body);assert.equal(body.model,"gemma4:31b");assert.equal(body.stream,false);assert.equal(body.messages.at(-1).content,"hello");
+    return Response.json({message:{content:"cloud reply"},prompt_eval_count:25,eval_count:13});
+  }
   if (url.endsWith("/key")) return Response.json({data:{limit:10,limit_remaining:8,limit_reset:"monthly",is_free_tier:false}});
   if (url.endsWith("/models")) return Response.json({data:[
     {id:"test/free:free",name:"Free Model",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0"}},
@@ -74,6 +87,29 @@ test("cloud request disconnect propagates cancellation upstream",async()=>{
     await rejected;
     await Promise.race([cancelled,new Promise((_,reject)=>setTimeout(()=>reject(Error("Upstream not cancelled")),2000))]);
   }finally{globalThis.fetch=previous;}
+});
+test("Ollama Cloud discovers models and chats using only the fixed authenticated cloud endpoints",async()=>{
+  const start=calls.length;
+  const models=await post("/api/models",{provider:"ollama-cloud",baseUrl:"https://untrusted.example"});
+  assert.equal(models.status,200);
+  assert.deepEqual(await models.json(),{models:[{id:"gemma4:31b",label:"gemma4:31b",price:null,billing:"cloud"}],quota:null});
+  const reply=await post("/api/chat",{provider:"ollama-cloud",model:"gemma4:31b",message:"hello",baseUrl:"https://untrusted.example"});
+  assert.equal(reply.status,200);
+  const result=await reply.json();assert.equal(result.answer,"cloud reply");
+  assert.deepEqual(result.usage,{inputTokens:25,outputTokens:13,costUsd:null});
+  assert.deepEqual(calls.slice(start).map(call=>call[0]),["https://ollama.com/api/usage?range=24h","https://ollama.com/api/tags","https://ollama.com/api/chat"]);
+  assert.equal((await post("/api/models",{provider:"ollama-cloud"},false)).status,401);
+});
+test("Ollama Cloud returns actionable authentication and rate-limit errors without exposing upstream secrets",async()=>{
+  const prev=globalThis.fetch;
+  try {
+    for(const status of [401,403,429]){
+      globalThis.fetch=async(url)=>{assert.equal(url,"https://ollama.com/api/usage?range=24h");return Response.json({error:"private-key-not-for-client"},{status});};
+      const r=await post("/api/models",{provider:"ollama-cloud"});
+      assert.equal(r.status,status===403?401:status);
+      const result=await r.json();assert.match(result.error,status===429?/quota/:/API key/);assert.doesNotMatch(result.error,/private-key/);
+    }
+  }finally{globalThis.fetch=prev;}
 });
 test.after(()=>{globalThis.fetch=originalFetch;server.close();});
 

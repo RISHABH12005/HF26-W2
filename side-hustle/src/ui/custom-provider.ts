@@ -6,6 +6,7 @@ export function resolveApiProvider(name:string):Exclude<ProviderName,"ollama"> {
     case "anthropic": case "claude": return "anthropic";
     case "google": case "gemini": case "google gemini": return "google";
     case "openrouter": case "open router": return "openrouter";
+    case "ollama": case "ollama cloud": case "ollama-cloud": return "ollama-cloud";
     default: return "compatible";
   }
 }
@@ -26,6 +27,7 @@ const nativeBases:Record<NativeApiProvider,string>={
   anthropic:"https://api.anthropic.com/v1",
   google:"https://generativelanguage.googleapis.com/v1beta",
   openrouter:"https://openrouter.ai/api/v1",
+  "ollama-cloud":"https://ollama.com/api",
 };
 export type ApiDestination={kind:Exclude<ProviderName,"ollama">;label:string;base:string};
 export function nativeDestination(kind:ProviderName):ApiDestination|null{
@@ -42,11 +44,16 @@ export function detectKeyDestination(value:string):ApiDestination|null{
   return null;
 }
 export function isApiUrl(value:string){return /^https?:\/\//i.test(value.trim());}
+export function isOllamaCloudEndpoint(value:string){
+  try{return ["https://ollama.com","https://ollama.com/v1","https://ollama.com/api"].includes(compatibleEndpoint(value).base);}
+  catch{return false;}
+}
 export function destinationFromInput(value:string):ApiDestination{
   const kind=resolveApiProvider(value);
   const native=nativeDestination(kind);
   if(native)return native;
   const {base,loopback}=compatibleEndpoint(value);
+  if(isOllamaCloudEndpoint(base))return nativeDestination("ollama-cloud")!;
   // Match the actual origin and exact base, not a look-alike hostname or path.
   for(const key of Object.keys(nativeBases) as NativeApiProvider[]){
     if(base===nativeBases[key]||base===new URL(nativeBases[key]).origin)return nativeDestination(key)!;

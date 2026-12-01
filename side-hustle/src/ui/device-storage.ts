@@ -1,4 +1,4 @@
-import { cleanProviderLabel } from "./custom-provider.ts";
+import { cleanProviderLabel, isOllamaCloudEndpoint } from "./custom-provider.ts";
 import { createStorageKey, decryptStorage, encryptStorage, encryptedEnvelope, PasswordRequiredError, type StorageKey } from "./storage-crypto.ts";
 import { fileKind, MAX_IMPORT_BYTES, MAX_TEXT_BYTES, type WorkspaceFile } from "./workspace-files.ts";
 import { type ChatSession, type Message } from "./history.ts";
@@ -73,12 +73,13 @@ export function decodeData(value:unknown): DeviceData {
     });
     return {id:s.id,title:s.title,updatedAt:s.updatedAt,messages};
   });
+  const ollamaCloud=d.settings.provider==="compatible"&&typeof d.settings.compatibleUrl==="string"&&isOllamaCloudEndpoint(d.settings.compatibleUrl);
   const settings:SavedSettings = {
-    provider:Object.hasOwn(providerNames,d.settings.provider)?d.settings.provider:"ollama",
-    ...(d.settings.provider==="compatible"&&cleanProviderLabel(d.settings.providerLabel)?{providerLabel:cleanProviderLabel(d.settings.providerLabel)}:{}),
+    provider:ollamaCloud?"ollama-cloud":Object.hasOwn(providerNames,d.settings.provider)?d.settings.provider:"ollama",
+    ...(!ollamaCloud&&d.settings.provider==="compatible"&&cleanProviderLabel(d.settings.providerLabel)?{providerLabel:cleanProviderLabel(d.settings.providerLabel)}:{}),
     model:string(d.settings.model),mode:d.settings.mode==="Plan"?"Plan":"Build",
     ollamaUrl:safeUrl(d.settings.ollamaUrl,"http://127.0.0.1:11434").replace(/\/$/,""),
-    compatibleUrl:d.settings.compatibleUrl===""?"":safeUrl(d.settings.compatibleUrl,"http://127.0.0.1:1234/v1"),
+    compatibleUrl:ollamaCloud?"https://ollama.com/api":d.settings.compatibleUrl===""?"":safeUrl(d.settings.compatibleUrl,"http://127.0.0.1:1234/v1"),
   };
   return {version:1,...(d.deletionProtected===true?{deletionProtected:true}:{}),history,usage:readUsage(d.usage),lastUsages:readLastUsages(d.lastUsages),settings,
     activeId:string(d.activeId),sources:sources(d.sources),
