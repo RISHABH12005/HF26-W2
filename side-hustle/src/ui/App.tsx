@@ -1,32 +1,11 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, ChevronRight, Command, CornerDownLeft, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X } from "lucide-react";
 
-type Message = { role: "user" | "assistant"; content: string };
-type ProviderName = "ollama" | "openai" | "anthropic" | "google";
-type ModelOption = { id: string; label: string; price: { inputPerMillion: number; outputPerMillion: number } | null };
-type UsageTotals = { month: string; spend: number; unknownRequests: number; inputTokens: number; outputTokens: number };
+import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, ollamaModel, percentage } from "./providers";
+
+type Message = { role: "user" | "assistant"; content: string; model?: string };
 type WorkspaceFile = { path: string; content: string };
 type WorkspaceNode = { name: string; path: string; kind: "file" | "folder"; children?: WorkspaceNode[] };
-const monthKey = () => new Date().toISOString().slice(0, 7);
-const emptyUsage = (): UsageTotals => ({ month: monthKey(), spend: 0, unknownRequests: 0, inputTokens: 0, outputTokens: 0 });
-const formatUsd = (amount: number) => amount < 0.01 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`;
-function getModelBillingLabel(provider: ProviderName, model: ModelOption) {
-  if (provider === "ollama") return "Local · no provider API charge";
-  if (!model.price) return "Price and free-tier status unknown · excluded from spend estimate";
-  const rate = `$${model.price.inputPerMillion}/$${model.price.outputPerMillion} per 1M tokens`;
-  if (provider === "google" && /^gemini-4-(carbon|argon)$/.test(model.id)) return `${rate} · paid-only model`;
-  if (provider === "google") return `${rate} · free-tier access varies by model/account`;
-  return `${rate} · published paid rate; account credits not checked`;
-}
-function isUsageTotals(value: unknown): value is UsageTotals {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return typeof record.month === "string"
-    && ["spend", "unknownRequests", "inputTokens", "outputTokens"].every(key => {
-      const count = record[key];
-      return typeof count === "number" && Number.isFinite(count) && count >= 0;
-    });
-}
 const commands = [
   ["New session", "Start a fresh conversation", "new"],
   ["Switch model", "Choose an AI model", "model"],
@@ -117,13 +96,15 @@ export default function App() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [provider, setProvider] = useState(false);
-  const [providerKind, setProviderKind] = useState<ProviderName>("openai");
+  const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
   const [providerApiKey, setProviderApiKey] = useState("");
   const [ollamaUrl, setOllamaUrl] = useState("http://localhost:11434");
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [budget, setBudget] = useState("20");
-  const [usage, setUsage] = useState<UsageTotals>(emptyUsage);
+  const [usage, setUsage] = useState<UsageLedger>(emptyUsage);
+  const [tokenTarget, setTokenTarget] = useState("100000");
+  const [quota, setQuota] = useState<KeyQuota | null>(null);
   const [usageHydrated, setUsageHydrated] = useState(false);
   const [model, setModel] = useState("");
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -148,26 +129,13 @@ export default function App() {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch("/api/config").then(r => r.json()).then(d => {
-      const configuredModel = typeof d.model === "string" ? d.model : "";
-      const availableModels: ModelOption[] = Array.isArray(d.models)
-        ? d.models.filter((entry: unknown): entry is string => typeof entry === "string" && entry.trim().length > 0)
-          .map((id: string) => ({ id, label: id, price: null }))
-        : [];
-      setProvider(Boolean(d.providerConfigured));
-      if (["openai", "anthropic", "google"].includes(d.provider)) setProviderKind(d.provider as ProviderName);
-      setModels([...new Map((configuredModel ? [{ id: configuredModel, label: configuredModel, price: null }, ...availableModels] : availableModels).map(entry => [entry.id, entry])).values()]);
-      setModel(configuredModel || availableModels[0]?.id || "");
-    }).catch(() => setConnectionError("Could not load the app configuration."));
-  }, []);
-  useEffect(() => {
     try {
-      const savedUsage = localStorage.getItem("side-hustle-usage");
+      const savedUsage = localStorage.getItem("side-hustle-usage-v2");
       if (savedUsage) {
-        const parsed: unknown = JSON.parse(savedUsage);
-        if (!isUsageTotals(parsed)) throw new Error("Stored usage data is invalid.");
-        if (parsed.month === monthKey()) setUsage(parsed);
+        setUsage(readUsage(JSON.parse(savedUsage)));
       }
+      const savedTarget = localStorage.getItem("side-hustle-token-target");
+      if (savedTarget && Number.isFinite(Number(savedTarget)) && Number(savedTarget) > 0) setTokenTarget(savedTarget);
       const savedBudget = localStorage.getItem("side-hustle-budget");
       if (savedBudget && Number.isFinite(Number(savedBudget)) && Number(savedBudget) > 0) setBudget(savedBudget);
     } catch {
@@ -179,12 +147,13 @@ export default function App() {
   useEffect(() => {
     if (!usageHydrated) return;
     try {
-      localStorage.setItem("side-hustle-usage", JSON.stringify(usage));
+      localStorage.setItem("side-hustle-usage-v2", JSON.stringify(usage));
+      localStorage.setItem("side-hustle-token-target", tokenTarget);
       localStorage.setItem("side-hustle-budget", budget);
     } catch {
       setToast("Usage could not be saved in this browser.");
     }
-  }, [usage, budget, usageHydrated]);
+  }, [usage, budget, tokenTarget, usageHydrated]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, sending]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -198,49 +167,58 @@ export default function App() {
   function notify(s: string) { setToast(s); window.setTimeout(() => setToast(""), 2400); }
   function openCommands() { setPalette("commands"); setQuery(""); setActiveCommandIndex(0); }
   function newSession() { setMessages([]); setInput(""); setSessionId(""); setSessionTitle(""); setPalette(null); setTimeout(() => inputRef.current?.focus(), 30); }
-  function changeProvider(value: ProviderName) {
-    setProviderKind(value);
+  function resetConnection() {
     setProvider(false);
-    setProviderApiKey("");
     setModels([]);
     setModel("");
+    setQuota(null);
     setConnectionError("");
   }
+  function changeProvider(value: ProviderName) {
+    if (sending || connecting || value === providerKind) return;
+    resetConnection();
+    setProviderKind(value);
+    setProviderApiKey("");
+  }
   async function connectProvider() {
-    if (connecting) return;
+    if (connecting || sending) return;
     setConnecting(true);
     setConnectionError("");
     try {
       let foundModels: ModelOption[];
+      let keyQuota: KeyQuota | null = null;
       if (providerKind === "ollama") {
-        const baseUrl = ollamaUrl.trim().replace(/\/+$/, "");
-        if (!/^https?:\/\/[^/]+(?::\d+)?$/i.test(baseUrl)) throw new Error("Enter a local Ollama URL such as http://localhost:11434.");
-        const response = await fetch(`${baseUrl}/api/tags`);
+        const baseUrl = localUrl(ollamaUrl);
+        const response = await fetch(`${baseUrl}/api/tags`, { cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error("Ollama refused the connection. Check the allowed website origin below.");
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not connect to Ollama. Check that Ollama is running and allows this site origin.");
         foundModels = Array.isArray(data.models)
-          ? data.models.filter((item: unknown) => typeof item === "object" && item !== null && "name" in item && typeof item.name === "string")
-            .map((item: { name: string }) => ({ id: item.name, label: item.name, price: null }))
+          ? data.models.filter((item: { name?: unknown }) => item && typeof item.name === "string" && item.name.trim()).map(ollamaModel)
           : [];
-        if (!foundModels.length) throw new Error("Ollama is reachable, but no models are installed. Run `ollama pull <model>` first.");
+        if (!foundModels.length) throw new Error("Ollama is reachable, but no models are installed. Run ollama pull <model> first.");
       } else {
+        if (!providerApiKey.trim()) throw new Error("Enter your own API key first.");
         const response = await fetch("/api/models", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(providerApiKey.trim() ? { Authorization: `Bearer ${providerApiKey.trim()}` } : {}) },
+          method: "POST", cache: "no-store", signal: AbortSignal.timeout(35000),
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${providerApiKey.trim()}` },
           body: JSON.stringify({ provider: providerKind })
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load provider models.");
         foundModels = Array.isArray(data.models) ? data.models : [];
+        keyQuota = data.quota || null;
       }
+      if (!foundModels.length) throw new Error("No compatible models were returned.");
       setModels(foundModels);
       setModel(current => foundModels.some(item => item.id === current) ? current : foundModels[0].id);
+      setQuota(keyQuota);
       setProvider(true);
-      setPalette(null);
-      notify(`${providerKind === "ollama" ? "Ollama" : providerKind[0].toUpperCase() + providerKind.slice(1)} connected`);
+      notify(`${providerNames[providerKind]} connected — choose your model`);
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : "Could not connect to this provider.");
-      setProvider(false);
+      resetConnection();
+      setConnectionError(providerKind === "ollama" && (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
+        ? "Cannot reach local Ollama. Start Ollama, allow this website origin, restart it, and grant browser local-network access if prompted."
+        : error instanceof Error ? error.message : "Could not connect to this provider.");
     } finally {
       setConnecting(false);
     }
@@ -355,7 +333,8 @@ export default function App() {
   const activeFile = workspaceFiles.find(file => file.path === activeFilePath);
   const workspaceTree = buildWorkspaceTree(workspaceFiles, workspaceFolders);
   async function send(value?: string) {
-    const text = (value ?? input).trim(); if (!text || sending) return;
+    const text = (value ?? input).trim(); if (!text || sending || connecting) return;
+    if (!provider || !model) { setPalette("settings"); return; }
     setInput(""); const next = [...messages, { role: "user" as const, content: text }]; setMessages(next); setSending(true);
     if (!sessionTitle) setSessionTitle(text.length > 48 ? text.slice(0, 48) + "…" : text);
     try {
@@ -363,15 +342,15 @@ export default function App() {
       const requestMessage = mode === "Plan" ? "[Plan mode: do not make changes. Analyze and propose a plan.]\n" + text : text;
       const fileContext = activeFile ? `Selected file: ${activeFile.path}\n\n${draftFileContent}` : "";
       const response = providerKind === "ollama"
-        ? await fetch(`${ollamaUrl.trim().replace(/\/+$/, "")}/api/chat`, {
-          method: "POST",
+        ? await fetch(`${localUrl(ollamaUrl)}/api/chat`, {
+          method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             model,
             stream: false,
             messages: [
               { role: "system", content: `You are Side Hustle Code, a careful AI coding assistant. Never claim tools were executed unless they were. The workspace is memory-backed and cannot access the user's computer.\n\nWorkspace context:\n${fileContext || "(no selected file)"}` },
-              ...messages.map(item => ({ role: item.role, content: item.content })),
+              ...messages.slice(-12).map(item => ({ role: item.role, content: item.content })),
               { role: "user", content: requestMessage }
             ]
           })
@@ -379,26 +358,19 @@ export default function App() {
         : await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json", ...(providerApiKey.trim() ? { Authorization: `Bearer ${providerApiKey.trim()}` } : {}) },
-          body: JSON.stringify({ provider: providerKind, message: requestMessage, sessionId, model, history: messages, fileContext })
+          body: JSON.stringify({ provider: providerKind, message: requestMessage, sessionId, model, history: messages.slice(-12).map(({ role, content }) => ({ role, content })), fileContext })
         });
       const data = await response.json();
       if (!response.ok) throw new Error(data.details || data.error || "Request failed. Check the AI provider configuration.");
       const answer = providerKind === "ollama" ? data.message?.content : data.answer;
       if (data.sessionId) setSessionId(data.sessionId);
-      setMessages([...next, { role: "assistant", content: answer || "No response returned." }]);
+      setMessages([...next, { role: "assistant", content: answer || "No response returned.", model: data.model || model }]);
       const inputTokens = providerKind === "ollama" ? data.prompt_eval_count : data.usage?.inputTokens;
       const outputTokens = providerKind === "ollama" ? data.eval_count : data.usage?.outputTokens;
-      const cost = providerKind === "ollama" ? 0 : data.usage?.costUsd;
-      setUsage(current => {
-        const base = current.month === monthKey() ? current : emptyUsage();
-        return {
-          ...base,
-          spend: base.spend + (Number.isFinite(cost) ? cost : 0),
-          unknownRequests: base.unknownRequests + (providerKind !== "ollama" && !Number.isFinite(cost) ? 1 : 0),
-          inputTokens: base.inputTokens + (Number.isFinite(inputTokens) ? inputTokens : 0),
-          outputTokens: base.outputTokens + (Number.isFinite(outputTokens) ? outputTokens : 0)
-        };
-      });
+      const cost = providerKind === "ollama" ? (models.find(item => item.id === model)?.billing === "local" ? 0 : null) : data.usage?.costUsd;
+      setUsage(current => recordUsage(current, providerKind, model, inputTokens, outputTokens, cost));
+      if (providerKind === "openrouter") setQuota(data.quota || null);
+
     } catch (err) { setMessages([...next, { role: "assistant", content: err instanceof Error ? err.message : "Request failed. Check the AI provider configuration." }]); }
     finally { setSending(false); inputRef.current?.focus(); }
   }
@@ -406,7 +378,14 @@ export default function App() {
     .filter(c => c[2] !== "model" || models.length > 1)
     .filter(c => (c[0] + " " + c[1]).toLowerCase().includes(query.toLowerCase()));
   const budgetAmount = Number(budget);
-  const usagePercent = budgetAmount > 0 ? usage.spend / budgetAmount * 100 : 0;
+  const selectedModel = models.find(item => item.id === model);
+  const totals = providerUsage(usage, providerKind);
+  const selectedTotals = model ? providerUsage(usage, providerKind, model) : null;
+  const local = providerKind === "ollama";
+  const tokenCount = totals.inputTokens + totals.outputTokens;
+  const usagePercent = local ? percentage(tokenCount, Number(tokenTarget)) : percentage(totals.spend, budgetAmount);
+  const selectedPercent = selectedTotals ? percentage(local ? selectedTotals.inputTokens + selectedTotals.outputTokens : selectedTotals.spend, local ? Number(tokenTarget) : budgetAmount) : null;
+  const quotaPercent = quota?.limit != null && quota.remaining != null ? percentage(Math.max(0, quota.limit - quota.remaining), quota.limit) : null;
   const handleCommandSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (!filteredCommands.length) return;
     if (event.key === "ArrowDown") {
@@ -441,7 +420,7 @@ export default function App() {
         <div className="term-hint"><kbd>Enter</kbd> send <span className="term-hint-sep">·</span> <kbd>Tab</kbd> agents <span className="term-hint-sep">·</span> <kbd>Ctrl K</kbd> commands</div>
         {!provider && <div className="term-provider-note">AI provider not configured <button onClick={() => setPalette("settings")}>Configure <span>→</span></button></div>}
       </section> : <section className="term-conversation"><div className="term-conversation-head"><span><MessageSquare size={13} /> {sessionTitle || "New session"}</span><button onClick={openCommands}><Command size={13} /> Commands</button></div>
-        {messages.map((m, i) => <article key={i} className={"term-message " + m.role}><div className="term-message-label">{m.role === "user" ? "› you" : "◆ assistant"} {m.role === "assistant" && model && <span>{model}</span>}</div><div className="term-message-body">{m.content.split("\n").map((line, n) => <p key={n}>{line || "\u00a0"}</p>)}</div>{m.role === "assistant" && <button className="term-copy" onClick={() => { void navigator.clipboard?.writeText(m.content); notify("Copied response"); }}><FileText size={12} /> Copy</button>}</article>)}
+        {messages.map((m, i) => <article key={i} className={"term-message " + m.role}><div className="term-message-label">{m.role === "user" ? "› you" : "◆ assistant"} {m.role === "assistant" && m.model && <span>{m.model}</span>}</div><div className="term-message-body">{m.content.split("\n").map((line, n) => <p key={n}>{line || "\u00a0"}</p>)}</div>{m.role === "assistant" && <button className="term-copy" onClick={() => { void navigator.clipboard?.writeText(m.content); notify("Copied response"); }}><FileText size={12} /> Copy</button>}</article>)}
         {sending && <div className="term-thinking"><LoaderCircle size={13} className="term-spin" /> Thinking...</div>}<div ref={endRef} />
       </section>}
     </main>
@@ -449,30 +428,50 @@ export default function App() {
     {palette && <div className="term-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
       <div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "agents" ? "Select agent" : palette === "settings" ? "Settings" : palette === "search" ? "Search sessions" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>
       {palette === "commands" && <><div className="term-palette-search"><Search size={13} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Type a command..." /></div><div className="term-palette-list">{filteredCommands.map((c, index) => <button key={c[2]} className={index === activeCommandIndex ? "selected" : ""} onMouseEnter={() => setActiveCommandIndex(index)} onClick={() => runCommand(c[2])}><span className="term-command-icon">{c[2] === "new" ? "+" : c[2] === "model" ? "◇" : c[2] === "settings" ? "⚙" : "›"}</span><span><strong>{c[0]}</strong><small>{c[1]}</small></span><CornerDownLeft size={12} /></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
-      {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
+      {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "agents" && <div className="term-palette-list">{["Build", "Plan"].map(m => <button key={m} onClick={() => { setMode(m as "Build" | "Plan"); setPalette(null); }}><span className="term-command-icon">›</span><span><strong>{m}</strong><small>{m === "Build" ? "Implement and solve tasks" : "Analyze and propose a plan"}</small></span>{m === mode && <span className="term-orange">✓</span>}</button>)}</div>}
       {palette === "settings" && <div className="term-settings">
-        <Settings2 size={17} />
-        <strong>AI provider configuration</strong>
-        <label>Provider<select value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
-          <option value="ollama">Ollama (local)</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option>
-        </select></label>
-        {providerKind === "ollama"
-          ? <><label>Ollama URL<input value={ollamaUrl} onChange={event => setOllamaUrl(event.target.value)} placeholder="http://localhost:11434" /></label><p className="term-settings-note">On the Vercel preview, set Ollama's OLLAMA_ORIGINS to this exact origin and restart Ollama. The browser connects directly to your computer, not through the server; browser/network permissions may apply.</p><code>{window.location.origin}</code></>
-          : <><label>API key<input type="password" autoComplete="off" value={providerApiKey} onChange={event => setProviderApiKey(event.target.value)} placeholder="Paste provider API key" /></label><p className="term-settings-note">The key stays in this tab's memory and is sent over HTTPS for provider requests; this app does not save it. Refreshing clears it. Provider APIs do not expose a common account-quota percentage.</p></>}
-        <label>Monthly budget (USD)<input type="number" min="0.01" step="0.01" value={budget} onChange={event => setBudget(event.target.value)} /></label>
-        <div className="term-usage-meter">
-          <div><span>Estimated API spend this month</span><strong>{formatUsd(usage.spend)} / {budgetAmount > 0 ? formatUsd(budgetAmount) : "—"}</strong></div>
-          <div className="term-usage-track"><span style={{ width: `${Math.min(100, Math.max(0, usagePercent))}%` }} /></div>
-          <small>{usagePercent.toFixed(1)}% of budget · {usage.inputTokens + usage.outputTokens} tokens{usage.unknownRequests ? ` · ${usage.unknownRequests} request${usage.unknownRequests === 1 ? "" : "s"} excluded (unknown price)` : ""}</small>
-          <small>Percent is estimated spend vs your budget, not provider quota. Published-rate estimates may differ from billing, discounts, credits, free quotas, or cached-token pricing.</small>
+        <div className="provider-heading"><Settings2 size={17} /><strong>AI provider configuration</strong><span className={"provider-status" + (provider ? " online" : "")}>{provider ? "● Connected" : "○ Disconnected"}</span></div>
+        <div className="provider-modes">
+          <button type="button" aria-pressed={local} disabled={sending || connecting} onClick={() => changeProvider("ollama")}><strong>Local Ollama</strong><small>Use models on your computer</small></button>
+          <button type="button" aria-pressed={!local} disabled={sending || connecting} onClick={() => { if (local) changeProvider("openai"); }}><strong>Cloud API key</strong><small>Use your own provider account</small></button>
         </div>
+        {local
+          ? <><label>Local Ollama address<input disabled={connecting || sending} value={ollamaUrl} onChange={event => { resetConnection(); setOllamaUrl(event.target.value); }} placeholder="http://localhost:11434" /></label>
+            <p className="term-settings-note">No API key needed. The browser talks directly to Ollama on your computer, not Vercel.</p>
+            <details className="provider-help"><summary>First-time connection / troubleshooting</summary><p>Install Ollama, download a model (e.g. <code>ollama pull llama3.2</code>), then allow this exact website origin and restart Ollama. Allow local network access in your browser if prompted.</p><code>{window.location.origin}</code>
+              <p>Windows PowerShell (quit Ollama from the system tray, then reopen it):</p><code>{`[Environment]::SetEnvironmentVariable("OLLAMA_ORIGINS", "${window.location.origin}", "User")`}</code>
+              <p>macOS (restart the Ollama app):</p><code>{`launchctl setenv OLLAMA_ORIGINS "${window.location.origin}"`}</code>
+              <p>Linux: set the same OLLAMA_ORIGINS value in the Ollama service environment and restart the service. Keep Ollama bound to loopback; do not expose it publicly.</p>
+            </details></>
+          : <><label>Provider<select disabled={connecting || sending} value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
+            <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option><option value="openrouter">OpenRouter (free and paid models)</option>
+          </select></label><label>Your API key<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label><p className="term-settings-note">Your key stays in this tab and is securely forwarded to the selected provider for requests. It is not saved by this app. Refreshing clears it.</p></>}
         {connectionError && <p className="term-settings-error" role="alert">{connectionError}</p>}
         <div className="term-settings-actions">
-          <button type="button" className="term-settings-connect" disabled={connecting || (providerKind !== "ollama" && !providerApiKey.trim() && !provider)} onClick={() => void connectProvider()}>{connecting ? "Connecting..." : provider ? "Refresh models" : "Connect and load models"}</button>
-          {provider && <button type="button" onClick={() => { setProvider(false); setProviderApiKey(""); setModels([]); setModel(""); notify("Provider disconnected"); }}>Disconnect</button>}
+          <button type="button" className="term-settings-connect" disabled={connecting || sending || (!local && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting ? "Connecting..." : provider ? "Refresh models & limits" : local ? "Detect local models" : "Connect and load models"}</button>
+          {provider && <button type="button" disabled={sending || connecting} onClick={() => { resetConnection(); setProviderApiKey(""); notify("Provider disconnected"); }}>Disconnect</button>}
         </div>
-        {provider && <p className="term-settings-note">Connected to {providerKind === "ollama" ? "Ollama" : providerKind[0].toUpperCase() + providerKind.slice(1)}{model ? ` · ${model}` : ""}. Usage totals are stored only in this browser.</p>}
+        {provider && selectedModel && <div className="provider-model-card">
+          <label>Active model<select disabled={sending || connecting} value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item.id} value={item.id}>{item.label} — {billingLabel(providerKind, item)}</option>)}</select></label>
+          <div className="provider-model-info"><strong>{selectedModel.id}</strong><span className={"provider-billing " + (selectedModel.billing || (selectedModel.price ? "paid" : "unknown"))}>{billingLabel(providerKind, selectedModel)}</span></div>
+          {selectedModel.price && <p className="term-settings-note">{formatUsd(selectedModel.price.inputPerMillion)} input / {formatUsd(selectedModel.price.outputPerMillion)} output per 1M tokens</p>}
+          {selectedTotals && <p className="term-settings-note">This model this month: {selectedTotals.requests.toLocaleString()} requests · {(selectedTotals.inputTokens + selectedTotals.outputTokens).toLocaleString()} tokens{!local && ` · ${formatUsd(selectedTotals.spend)} recorded / estimated cost`}{selectedPercent !== null && ` · ${selectedPercent.toFixed(1)}% of personal ${local ? "token target" : "budget"}`}</p>}
+        </div>}
+        <label>{local ? "Personal monthly token target" : "Personal monthly budget (USD)"}<input type="number" min={local ? "1" : "0.01"} step={local ? "1" : "0.01"} value={local ? tokenTarget : budget} onChange={event => local ? setTokenTarget(event.target.value) : setBudget(event.target.value)} /></label>
+        <div className="term-usage-meter">
+          <div><span>{providerNames[providerKind]} · this month</span><strong>{local ? `${tokenCount.toLocaleString()} / ${Number(tokenTarget) > 0 ? Number(tokenTarget).toLocaleString() : "—"} tokens` : `${formatUsd(totals.spend)} / ${budgetAmount > 0 ? formatUsd(budgetAmount) : "—"}`}</strong></div>
+          <div className="term-usage-track"><span style={{ width: `${Math.min(100, Math.max(0, usagePercent ?? 0))}%` }} /></div>
+          <small>{usagePercent === null ? "Set a valid target" : `${usagePercent.toFixed(1)}% of personal ${local ? "token target" : "budget"}`} · {totals.requests.toLocaleString()} requests · {tokenCount.toLocaleString()} tokens</small>
+          {totals.unknownRequests > 0 && <small>{totals.unknownRequests} request(s) with unknown cost, excluded from spend.</small>}
+          {totals.missingTokens > 0 && <small>{totals.missingTokens} request(s) missing token counts.</small>}
+          <small>{local ? "Local models have no provider API fee; hardware costs still apply. Token target is not an Ollama quota." : "App-only spend: provider-reported cost where available, otherwise published-rate estimates. Free-tier allowances, credits and actual bills may differ."}</small>
+        </div>
+        {provider && !local && <div className="term-usage-meter"><div><span>Provider key limit{quota?.reset ? ` (${quota.reset})` : ""}</span><strong>{quotaPercent !== null ? `${quotaPercent.toFixed(1)}%` : "Not available"}</strong></div>
+          {quotaPercent !== null && <><div className="term-usage-track"><span style={{ width: `${Math.min(100, quotaPercent)}%` }} /></div><small>{formatUsd(quota!.remaining!)} remaining of {formatUsd(quota!.limit!)} · last updated at connection or chat</small></>}
+          <small>{quota?.freeTier === true ? "Provider reports a free-tier account. " : ""}{quotaPercent === null ? "No key spending limit reported. Check the provider dashboard for actual account quota." : "This is the key-specific spending cap, not the account's entire quota."}</small></div>}
+        <p className="term-settings-note">Monthly usage is stored in this browser per provider and model, across keys used here. It is not synchronized with provider accounts or other devices.</p>
+        {provider && <div className="term-settings-actions"><button type="button" className="term-settings-connect" onClick={() => { setPalette(null); inputRef.current?.focus(); }}>Use selected model</button></div>}
       </div>}
       {palette === "search" && <div className="term-settings"><Search size={16} /><p>Session history is not persisted between browser reloads in this version.</p><button onClick={() => { setPalette(null); notify("No saved sessions yet"); }}>Close</button></div>}
       {palette === "files" && <div className="term-workspace">

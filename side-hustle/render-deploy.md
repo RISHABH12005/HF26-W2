@@ -4,13 +4,9 @@
 2. Select **New + → Blueprint**.
 3. Connect GitHub if requested and choose `RISHABH12005/Side-Hustle`.
 4. Deploy the Blueprint from branch `feat/opencode-render` initially. Merge to `main` when ready to use the default production branch.
-5. Open the service's **Environment** page and set:
-   - `AI_API_KEY` — provider secret
-   - `AI_BASE_URL` — provider's OpenAI-compatible base URL (optional for OpenAI)
-   - `AI_MODEL` — exact model name supported by your provider
-6. Trigger a deploy after saving environment changes.
-7. Verify `https://YOUR-SERVICE.onrender.com/api/health` returns JSON with `ok: true`.
-8. Open the root URL and try a prompt from the AI Agent panel.
+5. No shared AI API key is needed. Each visitor connects their own provider in Settings.
+6. Verify `https://YOUR-SERVICE.onrender.com/api/health` returns JSON with `ok: true`.
+7. Open the root URL and connect a model in Settings before sending a prompt.
 
 ## Service details
 
@@ -21,11 +17,11 @@
 
 ## AI provider options
 
-Open **Settings** in the app to connect local Ollama or use a direct OpenAI, Anthropic, or Google Gemini API key. Keys entered in the browser are held in tab memory, sent over HTTPS with requests, and cleared when the page is refreshed; they are not saved by this app.
+Open **Settings** in the app to connect local Ollama or use a direct OpenAI, Anthropic, Google Gemini, or OpenRouter API key. Keys entered in the browser are held in tab memory, sent over HTTPS with requests, and cleared when the page is refreshed; they are not saved by this app.
 
 For Ollama, install a model first (for example, `ollama pull qwen3:8b`) and use `http://localhost:11434` when the browser is running on the same computer. A Vercel page still connects directly from the browser to the computer running Ollama, not through the hosted server. Set Ollama's `OLLAMA_ORIGINS` to the exact page origin and restart Ollama; browser/network permissions may also apply.
 
-The monthly meter stores estimated spend and token totals in that browser only. It uses published rates where known, excludes models with unknown prices, and is not the provider account's quota percentage or invoice total. Free access, credits, discounts, caching, and account limits vary by provider and account.
+The monthly meter tracks usage by provider and model in that browser only. Local models use a personal token target; cloud providers use a personal USD budget. OpenRouter returns live model prices and key spending limits when available. Other prices are estimates, and unknown amounts are excluded. Provider billing, free access, credits, discounts, caching and account limits may differ.
 
 ## Before production use
 

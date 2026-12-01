@@ -340,3 +340,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .term-file-tree-list .term-file-tree-list { padding-left: 8px; }
   .term-file-tree-entry { gap: 4px; padding: 0 3px; font-size: 9px; }
 }
+
+/* Provider configuration */
+.provider-heading { display: flex; align-items: center; gap: 8px; width: 100%; }
+.provider-heading > svg { color: var(--accent); flex-shrink: 0; }
+.provider-status { margin-left: auto; font-size: 10px; color: #9899a2; white-space: nowrap; }
+.provider-status.online { color: #93cfac; }
+.provider-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+.provider-modes button { text-align: left; color: #c5c6cd; border: 1px solid #393a42; border-radius: 7px; padding: 11px; background: #101115; display: flex; flex-direction: column; gap: 5px; }
+.provider-modes button[aria-pressed="true"] { border-color: var(--accent); background: #29201c; }
+.provider-modes small { color: #a0a1a9; font-size: 10px; line-height: 1.5; }
+.provider-help { width: 100%; background: #101115; border: 1px solid #393a42; border-radius: 6px; padding: 9px; line-height: 1.6; }
+.provider-help summary { cursor: pointer; color: var(--accent); }
+.provider-help p, .provider-help code { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.provider-model-card { width: 100%; display: flex; flex-direction: column; gap: 8px; background: #101115; border: 1px solid #393a42; padding: 10px; border-radius: 7px; }
+.provider-model-info { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.provider-billing { border-radius: 4px; background: #282a32; padding: 3px 6px; font-size: 10px; color: #bcbcc3; }
+.provider-billing.local, .provider-billing.free { color: #93cfac; background: #192b23; }
+.provider-billing.paid { color: #efb094; background: #352720; }

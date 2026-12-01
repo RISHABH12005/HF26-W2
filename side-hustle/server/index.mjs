@@ -9,6 +9,7 @@ const PORT = Number(process.env.PORT || 3000);
 const here = path.dirname(fileURLToPath(import.meta.url));
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
+app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 
 const sessions = new Map();
 const workspace = new Map([
@@ -17,8 +18,6 @@ const workspace = new Map([
   ["package.json", JSON.stringify({ name: "your-project", private: true }, null, 2)]
 ]);
 const workspaceFolders = new Set(["src"]);
-const configured = () => Boolean(process.env.AI_API_KEY && process.env.AI_API_KEY !== "replace_me");
-const listModels = () => process.env.AI_MODEL ? [process.env.AI_MODEL] : [];
 const pricing = {
   openai: [
     ["gpt-6.2-astra", 8, 40], ["gpt-6.2-sol", 2, 10], ["gpt-6-astra", 10, 50],
@@ -47,11 +46,10 @@ const pricing = {
     ["gemini-2.0-flash", 0.1, 0.4]
   ]
 };
-function getApiKey(req, provider) {
+function getApiKey(req) {
   const authorization = req.get("authorization") || "";
   const requestKey = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
-  const configuredProvider = process.env.AI_PROVIDER || "openai";
-  return requestKey || (configured() && configuredProvider === provider ? process.env.AI_API_KEY : "");
+  return requestKey;
 }
 function getPrice(provider, model) {
   if (provider === "google" && /^(gemini-4-carbon|gemini-4-argon)$/.test(model)
@@ -60,7 +58,7 @@ function getPrice(provider, model) {
   }
   const matchingRate = (pricing[provider] || [])
     .sort((a, b) => b[0].length - a[0].length)
-    .find(([id]) => model === id || model.startsWith(`${id}-`));
+    .find(([id]) => model === id || (model.startsWith(`${id}-`) && /^(?:\d{4}-\d{2}-\d{2}|\d{8}|latest)$/.test(model.slice(id.length + 1))));
   return matchingRate ? { inputPerMillion: matchingRate[1], outputPerMillion: matchingRate[2] } : null;
 }
 function estimateCost(provider, model, inputTokens, outputTokens) {
@@ -70,6 +68,22 @@ function estimateCost(provider, model, inputTokens, outputTokens) {
   }
   if (!rate || !Number.isFinite(inputTokens) || !Number.isFinite(outputTokens)) return null;
   return (inputTokens * rate.inputPerMillion + outputTokens * rate.outputPerMillion) / 1_000_000;
+}
+const CLOUD_PROVIDERS = ["openai", "anthropic", "google", "openrouter"];
+const nonnegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+function openRouterPrice(pricing) {
+  const parse = value => typeof value === "string" && value.trim() !== "" && nonnegative(Number(value)) ? Number(value) : nonnegative(value) ? value : null;
+  const input = parse(pricing?.prompt), output = parse(pricing?.completion);
+  if (input === null || output === null) return null;
+  return {inputPerMillion:input * 1e6,outputPerMillion:output * 1e6};
+}
+async function openRouterQuota(apiKey) {
+  const response = await fetch("https://openrouter.ai/api/v1/key", {headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(10000),cache:"no-store",redirect:"error"});
+  if (!response.ok) throw Object.assign(new Error("OpenRouter key validation failed"), {status:response.status});
+  const {data} = await response.json();
+  if (!data || typeof data !== "object") throw new Error("Invalid OpenRouter key response");
+  return {limit:nonnegative(data.limit)?data.limit:null,remaining:nonnegative(data.limit_remaining)?data.limit_remaining:null,
+    reset:typeof data.limit_reset==="string"?data.limit_reset:null,freeTier:typeof data.is_free_tier==="boolean"?data.is_free_tier:null};
 }
 function safeProviderStatus(status) {
   return status === 401 || status === 403 ? 401 : status === 429 ? 429 : 502;
@@ -94,30 +108,39 @@ function hasFileParent(entryPath) {
   }
   return false;
 }
-app.get("/api/health", (_req,res) => res.json({ok:true, providerConfigured:configured()}));
+app.get("/api/health", (_req,res) => res.json({ok:true, providerConfigured:false}));
 app.get("/api/config", (_req,res) => res.json({
-  providerConfigured:configured(),
-  provider:process.env.AI_PROVIDER || "openai",
-  model:process.env.AI_MODEL || null,
-  models:listModels()
+  providerConfigured:false,
+  provider:"ollama",
+  model:null,
+  models:[],
+  bringYourOwnKey:true
 }));
 app.post("/api/models", async (req,res) => {
   const {provider} = req.body || {};
-  if (!["openai", "anthropic", "google"].includes(provider)) return res.status(400).json({error:"Choose OpenAI, Anthropic, or Google."});
-  const apiKey = getApiKey(req,provider);
+  if (!CLOUD_PROVIDERS.includes(provider)) return res.status(400).json({error:"Choose a supported cloud provider."});
+  const apiKey = getApiKey(req);
   if (!apiKey) return res.status(401).json({error:"Add an API key to connect this provider."});
   const requests = {
     openai: {url:"https://api.openai.com/v1/models",headers:{Authorization:`Bearer ${apiKey}`}},
     anthropic: {url:"https://api.anthropic.com/v1/models?limit=1000",headers:{"x-api-key":apiKey,"anthropic-version":"2023-06-01"}},
-    google: {url:"https://generativelanguage.googleapis.com/v1beta/models",headers:{"x-goog-api-key":apiKey}}
+    google: {url:"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",headers:{"x-goog-api-key":apiKey}},
+    openrouter: {url:"https://openrouter.ai/api/v1/models",headers:{Authorization:`Bearer ${apiKey}`}}
   };
   try {
-    const response = await fetch(requests[provider].url,{headers:requests[provider].headers,signal:AbortSignal.timeout(15000)});
+    const quota = provider === "openrouter" ? await openRouterQuota(apiKey) : null;
+    const response = await fetch(requests[provider].url,{headers:requests[provider].headers,signal:AbortSignal.timeout(15000),cache:"no-store",redirect:"error"});
     if (!response.ok) return res.status(safeProviderStatus(response.status)).json({error:"The provider rejected the API key or model-list request. Check the key and account access."});
     const payload = await response.json();
     const entries = provider === "google" ? payload.models : payload.data;
     const models = (Array.isArray(entries) ? entries : [])
-      .map(entry => provider === "google" ? {
+      .map(entry => provider === "openrouter" ? {
+        id:entry.id,label:entry.name || entry.id,
+        supported:entry.architecture?.input_modalities?.includes("text") && entry.architecture?.output_modalities?.includes("text"),
+        livePrice:openRouterPrice(entry.pricing),
+        free:typeof entry.id === "string" && entry.id.endsWith(":free"),
+        requestPrice: Number(entry.pricing?.request || 0),
+      } : provider === "google" ? {
         id:typeof entry.name === "string" ? entry.name.replace(/^models\//,"") : "",
         label:entry.displayName || entry.name,
         supported:!Array.isArray(entry.supportedGenerationMethods) || entry.supportedGenerationMethods.includes("generateContent")
@@ -131,12 +154,16 @@ app.post("/api/models", async (req,res) => {
         && !/(audio|embedding|moderation|transcri|tts|whisper|realtime|image|search)/i.test(entry.id))
       .filter(entry => provider !== "google" || Array.isArray(payload.models)
         && payload.models.some(item => item.name === `models/${entry.id}` && item.supportedGenerationMethods?.includes("generateContent")))
-      .map(({id,label}) => ({id,label,price:getPrice(provider,id)}))
-      .sort((a,b) => a.label.localeCompare(b.label));
+      .map(({id,label,livePrice,free,requestPrice}) => {
+        const price = provider === "openrouter" ? livePrice : getPrice(provider,id);
+        const billing = provider === "openrouter" && (free || (price?.inputPerMillion === 0 && price?.outputPerMillion === 0 && requestPrice === 0)) ? "free" : price ? "paid" : "unknown";
+        return {id,label,price:price || null,billing};
+      })
+      .sort((a,b) => (provider === "openrouter" ? Number(b.billing === "free") - Number(a.billing === "free") : 0) || a.label.localeCompare(b.label));
     if (!models.length) return res.status(502).json({error:"The provider returned no text-generation models for this API key."});
-    res.json({models});
-  } catch {
-    res.status(502).json({error:"Could not reach the provider. Check your connection and try again."});
+    res.json({models,quota});
+  } catch (err) {
+    res.status(safeProviderStatus(err?.status)).json({error:"Could not reach the provider. Check your connection and try again."});
   }
 });
 app.get("/api/files", (_req,res) => res.json({
@@ -169,14 +196,15 @@ app.post("/api/chat", async (req,res) => {
     || clientHistory.some(item => !item || !["user","assistant"].includes(item.role) || typeof item.content!=="string" || item.content.length>20000))) {
     return res.status(400).json({error:"Conversation history is invalid or too long"});
   }
-  const selectedProvider = ["openai","anthropic","google"].includes(provider) ? provider : (process.env.AI_PROVIDER || "openai");
-  if(model!==undefined && (typeof model!=="string" || model.length>150 || !/^[A-Za-z0-9._:-]+$/.test(model))) return res.status(400).json({error:"Invalid model selection"});
+  const selectedProvider = provider;
+  if (!CLOUD_PROVIDERS.includes(selectedProvider)) return res.status(400).json({error:"Choose a supported cloud provider."});
+  if(model!==undefined && (typeof model!=="string" || model.length>200 || !(selectedProvider === "openrouter" ? /^[A-Za-z0-9._:/-]+$/ : /^[A-Za-z0-9._:-]+$/).test(model))) return res.status(400).json({error:"Invalid model selection"});
   const id = typeof sessionId==="string" ? sessionId : randomUUID();
-  const selectedModel = model || process.env.AI_MODEL;
+  const selectedModel = model;
   if(!selectedModel) return res.status(400).json({error:"Select a model in Settings before sending a message."});
-  const apiKey = getApiKey(req,selectedProvider);
+  const apiKey = getApiKey(req);
   if(!apiKey) return res.status(401).json({error:"Connect an AI provider in Settings before sending a message."});
-  const previous = sessions.get(id);
+  const previous = Array.isArray(clientHistory) ? null : sessions.get(id);
   const storedHistory = previous?.provider === selectedProvider && previous?.model === selectedModel ? previous.messages : [];
   const history = Array.isArray(clientHistory) ? clientHistory : storedHistory;
   const system = "You are Side Hustle Code, a careful AI coding assistant inspired by coding-agent workflows. Help explain, plan, and implement software. Never claim tools were executed unless they were. The current sample workspace is memory-backed, has no arbitrary shell execution and cannot access the user's computer.\n\nWorkspace context:\n"+(typeof fileContext==="string"?fileContext.slice(0,30000):"(no selected file)");
@@ -184,14 +212,30 @@ app.post("/api/chat", async (req,res) => {
     let answer;
     let inputTokens;
     let outputTokens;
+    let reportedCost = null;
+    let quota = null;
     if(selectedProvider==="openai") {
-      const ai = new OpenAI({apiKey,baseURL:configured() && process.env.AI_BASE_URL ? process.env.AI_BASE_URL : undefined});
-      const completion = await ai.chat.completions.create({model:selectedModel,temperature:0.2,messages:[
+      const ai = new OpenAI({apiKey,baseURL:"https://api.openai.com/v1",timeout:60000,maxRetries:0});
+      const completion = await ai.chat.completions.create({model:selectedModel,messages:[
         {role:"system",content:system},...history.slice(-12),{role:"user",content:message.trim()}
       ]});
       answer = completion.choices?.[0]?.message?.content || "";
       inputTokens = completion.usage?.prompt_tokens;
       outputTokens = completion.usage?.completion_tokens;
+    } else if(selectedProvider==="openrouter") {
+      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method:"POST",headers:{"content-type":"application/json",Authorization:`Bearer ${apiKey}`},
+        body:JSON.stringify({model:selectedModel,usage:{include:true},messages:[
+          {role:"system",content:system},...history.slice(-12),{role:"user",content:message.trim()}
+        ]}),signal:AbortSignal.timeout(60000),redirect:"error"
+      });
+      if(!response.ok) return res.status(safeProviderStatus(response.status)).json({error:"OpenRouter rejected the request. Check model access, key credits, and quota."});
+      const result = await response.json();
+      answer = result.choices?.[0]?.message?.content || "";
+      inputTokens = result.usage?.prompt_tokens;
+      outputTokens = result.usage?.completion_tokens;
+      reportedCost = nonnegative(result.usage?.cost) ? result.usage.cost : null;
+      try { quota = await openRouterQuota(apiKey); } catch { /* Chat succeeded even if refreshing limits failed. */ }
     } else if(selectedProvider==="anthropic") {
       const response = await fetch("https://api.anthropic.com/v1/messages",{
         method:"POST",
@@ -218,18 +262,19 @@ app.post("/api/chat", async (req,res) => {
       const result = await response.json();
       answer = result.candidates?.[0]?.content?.parts?.map(part=>part.text || "").join("") || "";
       inputTokens = result.usageMetadata?.promptTokenCount;
-      outputTokens = result.usageMetadata?.candidatesTokenCount;
+      outputTokens = nonnegative(result.usageMetadata?.candidatesTokenCount) ? result.usageMetadata.candidatesTokenCount + (nonnegative(result.usageMetadata.thoughtsTokenCount) ? result.usageMetadata.thoughtsTokenCount : 0) : undefined;
     }
     if(!answer) answer = "The model returned an empty response.";
-    sessions.set(id,{provider:selectedProvider,model:selectedModel,messages:[...history.slice(-12),{role:"user",content:message.trim()},{role:"assistant",content:answer}]});
+    if (!Array.isArray(clientHistory)) sessions.set(id,{provider:selectedProvider,model:selectedModel,messages:[...history.slice(-12),{role:"user",content:message.trim()},{role:"assistant",content:answer}]});
     res.json({
       sessionId:id,
       answer,
       model:selectedModel,
+      quota,
       usage:{
         inputTokens:Number.isFinite(inputTokens)?inputTokens:null,
         outputTokens:Number.isFinite(outputTokens)?outputTokens:null,
-        costUsd:estimateCost(selectedProvider,selectedModel,inputTokens,outputTokens)
+        costUsd:selectedProvider === "openrouter" ? reportedCost : estimateCost(selectedProvider,selectedModel,inputTokens,outputTokens)
       }
     });
   } catch(err) {
