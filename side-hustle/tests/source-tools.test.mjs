@@ -24,3 +24,11 @@ test("companion requests never leave loopback or follow redirects",async()=>{
   });
   assert.ok(called);
 });
+
+
+test("companion chat propagates cancellation without claiming a network failure",async()=>{
+  const control=new AbortController();
+  await assert.rejects(bridgeRequest("ollama/chat","secret",{model:"qwen"},async(_url,opts)=>{
+    control.abort();opts.signal.throwIfAborted();
+  },control.signal),{name:"AbortError"});
+});

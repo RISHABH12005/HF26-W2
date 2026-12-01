@@ -8,6 +8,7 @@ import re
 import socket
 import ssl
 import subprocess
+import threading
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, quote, urlencode
 
@@ -19,7 +20,7 @@ def public_ip(address):
     ip = ipaddress.ip_address(address)
     return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local)
 
-def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, limit=MAX_DOWNLOAD, timeout=15):
+def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, limit=MAX_DOWNLOAD, timeout=15, cancelled=None):
     """Resolve once and pin the connection; never follow redirects or send cookies."""
     u = urlsplit(url)
     if u.scheme not in (("http", "https") if local else ("https",)) or not u.hostname or u.username or u.password or u.fragment:
@@ -41,7 +42,26 @@ def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, l
             self.sock = self._context.wrap_socket(socket.create_connection((ip, port), timeout), server_hostname=u.hostname)
     cls = PinnedHTTPS if u.scheme == "https" else PinnedHTTP
     conn = cls(u.hostname, port, timeout=timeout)
+    finished = threading.Event()
+    watcher = None
     try:
+        if cancelled is not None:
+            if cancelled.is_set():
+                raise ConnectionAbortedError("Request interrupted")
+            # Connect first and capture the upstream socket, even if HTTPConnection
+            # detaches it while reading a response with Connection: close.
+            conn.connect()
+            upstream = conn.sock
+            def watch_cancel():
+                while not finished.wait(0.05):
+                    if cancelled.is_set():
+                        try:
+                            upstream.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                        return
+            watcher = threading.Thread(target=watch_cancel, daemon=True)
+            watcher.start()
         conn.request(method, (u.path or "/") + ("?" + u.query if u.query else ""), body=payload,
                      headers={"User-Agent": "SideHustle-LocalTools/1.0", "Accept-Encoding": "identity", **(headers or {})})
         response = conn.getresponse()
@@ -52,7 +72,9 @@ def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, l
             raise ValueError("Remote response exceeds the size limit.")
         return raw, response.getheader("Content-Type", "")
     finally:
+        finished.set()
         conn.close()
+        if watcher is not None: watcher.join(0.2)
 
 class TextHTML(HTMLParser):
     def __init__(self):
@@ -227,7 +249,7 @@ def extract(data):
         raise ValueError("No readable text found. OCR cannot interpret non-text images.")
     return {"label": label, "text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT, "kind": kind}
 
-def compatible(data, action):
+def compatible(data, action, cancelled=None):
     """BYO OpenAI-compatible endpoint; never persist endpoint keys or data."""
     base = str(data.get("baseUrl", "")).rstrip("/")
     u = urlsplit(base)
@@ -247,7 +269,7 @@ def compatible(data, action):
         raise ValueError("Invalid chat request.")
     if any(not isinstance(m, dict) or m.get("role") not in {"system","user","assistant"} or not isinstance(m.get("content"), str) or len(m["content"]) > 40000 for m in messages):
         raise ValueError("Invalid chat messages.")
-    raw, _ = fetch_bytes(base + "/chat/completions", headers=headers, method="POST", local=local, timeout=120,
+    raw, _ = fetch_bytes(base + "/chat/completions", headers=headers, method="POST", local=local, timeout=120, cancelled=cancelled,
                          payload=json.dumps({"model": model, "messages": messages, "stream": False}).encode())
     result = json.loads(raw)
     return {"answer": result["choices"][0]["message"]["content"], "model": model, "usage": {
@@ -255,7 +277,7 @@ def compatible(data, action):
         "costUsd": 0 if local else None}}
 
 
-def ollama_native(data, action):
+def ollama_native(data, action, cancelled=None):
     """Only fixed Ollama routes on the user's loopback device; no arbitrary proxy."""
     base = str(data.get("baseUrl", "http://127.0.0.1:11434")).rstrip("/")
     u = urlsplit(base)
@@ -272,12 +294,22 @@ def ollama_native(data, action):
             raise ValueError("Invalid Ollama model list.")
         return result
     model, messages = data.get("model"), data.get("messages")
+    if action == "stop":
+        if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", model):
+            raise ValueError("Invalid model selection.")
+        raw, _ = fetch_bytes(base + "/api/generate", local=True, method="POST", timeout=15,
+            headers={"Content-Type": "application/json"}, payload=json.dumps({"model":model,"keep_alive":0,"stream":False}).encode())
+        result = json.loads(raw)
+        if not result.get("done") or result.get("done_reason") != "unload":
+            raise ValueError("Ollama did not confirm model unload.")
+        return {"done":True}
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", model) or not isinstance(messages, list) or len(messages) > 26:
         raise ValueError("Invalid Ollama chat request.")
     if any(not isinstance(m, dict) or m.get("role") not in {"system", "user", "assistant"} or not isinstance(m.get("content"), str) or len(m["content"]) > 40000 for m in messages):
         raise ValueError("Invalid chat messages.")
-    raw, _ = fetch_bytes(base + "/api/chat", local=True, method="POST", timeout=240,
+    raw, _ = fetch_bytes(base + "/api/chat", local=True, method="POST", timeout=240, cancelled=cancelled,
         headers={"Content-Type": "application/json"}, payload=json.dumps({"model": model, "messages": messages, "stream": False}).encode())
+    if cancelled is not None and cancelled.is_set(): raise ConnectionAbortedError("Request interrupted")
     result = json.loads(raw)
     # This is the loaded model's actual runtime context, not an assumed model limit.
     try:
@@ -289,3 +321,4 @@ def ollama_native(data, action):
     except (OSError, ValueError, TypeError, KeyError):
         result["context_length"] = None
     return result
+

@@ -24,3 +24,23 @@ test("local chat uses fixed routes and real runtime context",async()=>{
   assert.deepEqual(calls,["http://127.0.0.1:11434/api/chat","http://127.0.0.1:11434/api/ps"]);
   assert.equal(response.value.context_length,4096);
 });
+
+
+import {EventEmitter} from "node:events";
+test("local stop unloads only the selected model",async()=>{
+  const response=res();
+  await localDevice(req("http://127.0.0.1:3000","stop",{model:"qwen:7b"}),response,3000,async(url,opts)=>{
+    assert.equal(url,"http://127.0.0.1:11434/api/generate");
+    assert.deepEqual(JSON.parse(opts.body),{model:"qwen:7b",keep_alive:0,stream:false});
+    return Response.json({done:true,done_reason:"unload"});
+  });
+  assert.deepEqual(response.value,{done:true});
+});
+test("local chat disconnect cancels upstream generation",async()=>{
+  const response=Object.assign(new EventEmitter(),res());
+  await localDevice(req("http://127.0.0.1:3000","chat",{model:"qwen",messages:[]}),response,3000,async(_url,opts)=>{
+    response.emit("close");opts.signal.throwIfAborted();
+  });
+  assert.equal(response.value,undefined);
+  assert.equal(response.listenerCount("close"),0);
+});

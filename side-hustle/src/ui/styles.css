@@ -666,3 +666,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .workspace-inline-name>svg{flex-shrink:0}
 .workspace-inline-name input{width:100%;min-width:0;height:26px;padding:0 6px;border:1px solid #e9a47e;border-radius:3px;outline:0;background:#101115;color:#e8e8ed;font:inherit;font-size:13px}
 .workspace-inline-name input::placeholder{color:#858893}
+
+.term-thinking small{margin-left:8px;color:var(--muted);font-size:12px}
+.generation-status{color:#d7b09a}
+.term-input-bottom .term-interrupt{display:grid;place-items:center;flex-shrink:0;width:38px;height:38px;border:1px solid #91634d;border-radius:8px;background:#35271f;color:#f3b594}
+.term-input-bottom .term-interrupt:hover{background:#493227}

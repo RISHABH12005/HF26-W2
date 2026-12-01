@@ -3,6 +3,8 @@ import argparse
 import hmac
 import json
 import secrets
+import select
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -45,10 +47,13 @@ def handler(origins, token):
                 return self.reply(403, {"error": "Companion token or browser origin rejected."})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(415, {"error": "JSON required."})
-            if self.path not in {"/health", "/extract", "/models", "/chat", "/ollama/models", "/ollama/chat"}:
+            if self.path not in {"/health", "/extract", "/models", "/chat", "/ollama/models", "/ollama/chat", "/ollama/stop"}:
                 return self.reply(404, {"error": "Unknown tool."})
             if not slots.acquire(blocking=False):
                 return self.reply(429, {"error": "Companion busy. Try again shortly."})
+            finished=threading.Event()
+            cancelled=threading.Event()
+            watcher=None
             try:
                 self.connection.settimeout(15)
                 size = int(self.headers.get("Content-Length", "0"))
@@ -57,20 +62,41 @@ def handler(origins, token):
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise ValueError("JSON object required.")
+                if self.path in {"/chat", "/ollama/chat"}:
+                    # The browser abort closes its HTTP connection. Propagate
+                    # that disconnect to the upstream model HTTP socket.
+                    def watch_disconnect():
+                        while not finished.is_set():
+                            try:
+                                readable, _, _ = select.select([self.connection], [], [], 0.1)
+                                if readable and not self.connection.recv(1, socket.MSG_PEEK):
+                                    cancelled.set()
+                                    return
+                            except OSError:
+                                cancelled.set()
+                                return
+                    watcher=threading.Thread(target=watch_disconnect,daemon=True)
+                    watcher.start()
                 if self.path == "/health":
                     result = {"ok": True}
                 elif self.path == "/extract":
                     result = extract(data)
                 elif self.path.startswith("/ollama/"):
-                    result = ollama_native(data, self.path.rsplit("/", 1)[-1])
+                    result = ollama_native(data, self.path.rsplit("/", 1)[-1], cancelled if watcher else None)
                 else:
-                    result = compatible(data, self.path[1:])
-                self.reply(200, result)
+                    result = compatible(data, self.path[1:], cancelled if watcher else None)
+                if not cancelled.is_set(): self.reply(200, result)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                if not cancelled.is_set():
+                    try: self.reply(502, {"error":"Model connection closed unexpectedly."})
+                    except OSError: pass
             except ValueError as exc:
-                self.reply(400, {"error": str(exc)[:250]})
+                if not cancelled.is_set(): self.reply(400, {"error": str(exc)[:250]})
             except Exception:
-                self.reply(502, {"error": "Tool failed. Check the input, dependencies, network or model endpoint."})
+                if not cancelled.is_set(): self.reply(502, {"error": "Tool failed. Check the input, dependencies, network or model endpoint."})
             finally:
+                finished.set()
+                if watcher: watcher.join(0.2)
                 slots.release()
     return Handler
 
@@ -97,4 +123,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

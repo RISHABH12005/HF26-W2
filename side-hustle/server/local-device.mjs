@@ -14,28 +14,43 @@ export function runtimeContext(data, model) {
 export async function localDevice(req, res, port, fetcher = fetch) {
   if (!isLocalOrigin(req, port) || !req.is("application/json")) return res.status(403).json({error:"Local app origin required."});
   const action = req.params.action;
-  if (!["models","chat"].includes(action)) return res.sendStatus(404);
+  if (!["models","chat","stop"].includes(action)) return res.sendStatus(404);
+  const cancelled=new AbortController();
+  const close=()=>{if(!res.writableEnded)cancelled.abort();};
+  res.once?.("close",close);
+  const signal=(ms)=>AbortSignal.any([cancelled.signal,AbortSignal.timeout(ms)]);
   try {
     if (action === "models") {
-      const response = await fetcher(base + "/api/tags", {signal:AbortSignal.timeout(5000),redirect:"error"});
+      const response = await fetcher(base + "/api/tags", {signal:signal(5000),redirect:"error"});
       if (!response.ok) throw new Error("Ollama model detection failed.");
       const data = await response.json();
       if (!Array.isArray(data.models)) throw new Error("Invalid model list.");
       return res.json(data);
     }
     const {model,messages} = req.body || {};
+    if(action==="stop"){
+      if(typeof model!=="string"||! /^[A-Za-z0-9._:/-]{1,200}$/.test(model))return res.status(400).json({error:"Invalid model selection."});
+      const response=await fetcher(base+"/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,keep_alive:0,stream:false}),signal:signal(15000),redirect:"error"});
+      if(!response.ok)return res.status(502).json({error:"Ollama refused the model stop request."});
+      const result=await response.json();
+      if(!result.done||result.done_reason!=="unload")return res.status(502).json({error:"Ollama did not confirm model unload."});
+      return res.json({done:true});
+    }
     if (typeof model !== "string" || !/^[A-Za-z0-9._:/-]{1,200}$/.test(model) || !Array.isArray(messages) || messages.length > 26 ||
       messages.some(m => !m || !["user","assistant","system"].includes(m.role) || typeof m.content !== "string" || m.content.length > 40000))
       return res.status(400).json({error:"Invalid local chat request."});
-    const response = await fetcher(base + "/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:false}),signal:AbortSignal.timeout(240000),redirect:"error"});
+    const response = await fetcher(base + "/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,messages,stream:false}),signal:signal(240000),redirect:"error"});
     if (!response.ok) return res.status(502).json({error:"Ollama rejected the request. Check the selected model and available memory."});
     const result = await response.json();
     try {
-      const ps = await fetcher(base + "/api/ps", {signal:AbortSignal.timeout(5000),redirect:"error"});
+      const ps = await fetcher(base + "/api/ps", {signal:signal(5000),redirect:"error"});
       result.context_length = ps.ok ? runtimeContext(await ps.json(), model) : null;
     } catch { result.context_length = null; }
+    cancelled.signal.throwIfAborted();
     return res.json(result);
   } catch {
+    if(cancelled.signal.aborted||res.destroyed)return;
     return res.status(502).json({error:"Ollama is not responding on this device. Start Ollama, run ollama list, and try again."});
-  }
+  } finally {res.off?.("close",close);}
 }
+

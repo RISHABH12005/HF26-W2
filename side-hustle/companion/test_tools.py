@@ -3,10 +3,11 @@ import io
 import json
 import unittest
 import threading
+import socket
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from http.server import ThreadingHTTPServer
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from tools import extract, html_text, public_ip, fetch_bytes, github, compatible, ollama_native
 from bridge import handler
 
@@ -81,6 +82,40 @@ class ToolsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ollama_native({"baseUrl":"https://example.com"},"models")
             self.assertEqual(mock.call_count,count)
+    def test_native_stop_unloads_only_selected_model(self):
+        with patch("tools.fetch_bytes",return_value=(b'{"done":true,"done_reason":"unload"}',"application/json")) as mock:
+            result=ollama_native({"model":"demo:7b"},"stop")
+            self.assertEqual(result,{"done":True})
+            self.assertEqual(mock.call_args.args[0],"http://127.0.0.1:11434/api/generate")
+            self.assertEqual(json.loads(mock.call_args.kwargs["payload"]),{"model":"demo:7b","keep_alive":0,"stream":False})
+    def test_bridge_abort_closes_upstream_connection(self):
+        ready, closed = threading.Event(), threading.Event()
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                ready.set()
+                self.connection.settimeout(3)
+                try:
+                    if self.connection.recv(1) == b"": closed.set()
+                except ConnectionResetError: closed.set()
+                except OSError: pass
+        upstream=ThreadingHTTPServer(("127.0.0.1",0),Upstream)
+        bridge=ThreadingHTTPServer(("127.0.0.1",0),handler({"https://example.com"},"secret"))
+        threads=[threading.Thread(target=s.serve_forever,daemon=True) for s in (upstream,bridge)]
+        for t in threads: t.start()
+        try:
+            body=json.dumps({"baseUrl":f"http://127.0.0.1:{upstream.server_port}","model":"demo:7b","messages":[{"role":"user","content":"hi"}]}).encode()
+            conn=socket.create_connection(("127.0.0.1",bridge.server_port),timeout=3)
+            try:
+                conn.sendall((f"POST /ollama/chat HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nOrigin: https://example.com\r\nAuthorization: Bearer secret\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode()+body)
+                self.assertTrue(ready.wait(3))
+                conn.shutdown(socket.SHUT_RDWR)
+            finally: conn.close()
+            self.assertTrue(closed.wait(3),"Upstream socket remained open after client disconnect")
+        finally:
+            for s in (bridge,upstream): s.shutdown();s.server_close()
+            for t in threads: t.join()
     def test_bridge_auth_and_extract(self):
         server=ThreadingHTTPServer(("127.0.0.1",0),handler({"https://example.com"},"secret"))
         thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
@@ -100,4 +135,5 @@ class ToolsTests(unittest.TestCase):
             server.shutdown(); server.server_close(); thread.join()
 if __name__ == "__main__":
     unittest.main()
+
 

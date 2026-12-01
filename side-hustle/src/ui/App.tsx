@@ -1,8 +1,8 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
-import { ArrowUp, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download } from "lucide-react";
+import { ArrowUp, Square, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download } from "lucide-react";
 
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
-import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest } from "./ollama";
+import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
 import { ToolsPanel } from "./ToolsPanel";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
 
@@ -14,6 +14,7 @@ import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWo
 import {captureDrop, selectedFiles, type ImportEntry} from "./workspace-import";
 import WorkspacePreview from "./WorkspacePreview";
 import WorkspaceContextMenu, {type MenuPosition, type WorkspaceTarget, type MenuAction} from "./WorkspaceContextMenu";
+import { GenerationControl, DOUBLE_ESCAPE_MS } from "./generation";
 const WorkspaceEditor=lazy(()=>import("./WorkspaceEditor"));
 const WORKSPACE_DRAG="application/x-side-hustle-workspace-entry";
 type FileTarget={path:string;kind:"file"|"folder"};
@@ -163,6 +164,12 @@ export default function App() {
   const [historyQuery, setHistoryQuery] = useState("");
   const [deleteHistoryId, setDeleteHistoryId] = useState("");
   const [sending, setSending] = useState(false);
+  const [stopping,setStopping]=useState(false);
+  const [generationStatus,setGenerationStatus]=useState("");
+  const generation=useRef(new GenerationControl());
+  const stoppingRef=useRef(false);
+  const hintTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  useEffect(()=>()=>{if(hintTimer.current)clearTimeout(hintTimer.current);},[]);
   const [provider, setProvider] = useState(false);
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
   const [providerApiKey, setProviderApiKey] = useState("");
@@ -354,23 +361,29 @@ export default function App() {
         setPalette(null); setSlashDismissed(true);
       }
     };
+    const onGenerationKey=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape"||event.isComposing||palette||event.altKey||event.ctrlKey||event.metaKey)return;
+      if(event.repeat){if(sending||stopping){event.preventDefault();event.stopPropagation();}return;}
+      if(handleGenerationEscape()){event.preventDefault();event.stopPropagation();}
+    };
+    window.addEventListener("keydown",onGenerationKey,true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {window.removeEventListener("keydown",onGenerationKey,true);window.removeEventListener("keydown", onKey);};
   });
   function notify(s: string) { setToast(s); window.setTimeout(() => setToast(""), 2400); }
   function openCommands() { setPalette("commands"); setQuery(""); setActiveCommandIndex(0); }
   function newSession() {
-    if (sending || connecting) { notify("Wait for the current request to finish."); return; }
-    setSources([]); setMessages([]); setInput(""); setSessionId(""); setHistoryId(""); setSessionTitle(""); setPalette(null); setSlashDismissed(false);
+    if (sending || connecting || stoppingRef.current) { notify("Wait for the current request to finish."); return; }
+    generation.current.clearInterrupted();if(hintTimer.current)clearTimeout(hintTimer.current);setGenerationStatus("");setSources([]); setMessages([]); setInput(""); setSessionId(""); setHistoryId(""); setSessionTitle(""); setPalette(null); setSlashDismissed(false);
     setTimeout(() => inputRef.current?.focus(), 30);
   }
   function restoreSession(session: ChatSession) {
-    if (sending || connecting) { notify("Wait for the current request to finish."); return; }
-    setSources(sessionSources[session.id] || []); setMessages(session.messages); setHistoryId(session.id); setSessionTitle(session.title); setSessionId(""); setInput(""); setPalette(null);
+    if (sending || connecting || stoppingRef.current) { notify("Wait for the current request to finish."); return; }
+    generation.current.clearInterrupted();if(hintTimer.current)clearTimeout(hintTimer.current);setGenerationStatus("");setSources(sessionSources[session.id] || []); setMessages(session.messages); setHistoryId(session.id); setSessionTitle(session.title); setSessionId(""); setInput(""); setPalette(null);
     setSlashDismissed(false); setTimeout(()=>inputRef.current?.focus(),30);
   }
   function removeSession(id: string) {
-    if (id === historyId && (sending || connecting)) { notify("Wait for the current request to finish."); return; }
+    if (id === historyId && (sending || connecting || stoppingRef.current)) { notify("Wait for the current request to finish."); return; }
     setHistory(current=>current.filter(s=>s.id!==id));
     setDeleteHistoryId("");
     if (id===historyId) newSession();
@@ -752,8 +765,22 @@ export default function App() {
   const visibleFolders=searchTerm?workspaceFolders.filter(f=>f.toLowerCase().includes(searchTerm)):workspaceFolders;
   const workspaceTree = buildWorkspaceTree(visibleFiles, visibleFolders);
   const displayedFolders=searchTerm?new Set(workspaceFolders):expandedFolders;
+  function handleGenerationEscape(){
+    if(stoppingRef.current)return true;
+    const action=generation.current.press();
+    if(!action)return false;
+    if(hintTimer.current)clearTimeout(hintTimer.current);
+    if(action.kind==="interrupt"){
+      setGenerationStatus(action.request.unload?"Interrupted · press Esc again to stop local model":"Interrupted · press Esc again to stop");
+      hintTimer.current=setTimeout(()=>setGenerationStatus("Response interrupted"),DOUBLE_ESCAPE_MS);
+    }else if(action.request.unload){
+      stoppingRef.current=true;setStopping(true);setGenerationStatus("Stopping local model…");
+      void action.request.unload().then(()=>setGenerationStatus("Local model stopped · unload confirmed"),()=>setGenerationStatus("Response cancelled · could not confirm model unload. Check Ollama or update the companion.")).finally(()=>{stoppingRef.current=false;setStopping(false);});
+    }else setGenerationStatus("Response stopped · provider cancellation requested");
+    return true;
+  }
   async function send(value?: string) {
-    const text = (value ?? input).trim(); if (!text || sending || connecting) return;
+    const text = (value ?? input).trim(); if (!text || sending || connecting || stoppingRef.current || generation.current.running) return;
     if (slashOpen) {
       const match = matchingSlash[slashIndex] || matchingSlash[0];
       if (match) chooseSlash(match); else notify("No matching command. Press Esc to send as text.");
@@ -761,6 +788,16 @@ export default function App() {
     }
     if (!requireStorage()) return;
     if (!provider || !model) { setSettingsTab("connection"); setPalette("settings"); return; }
+    const unload=providerKind==="ollama"&&models.find(item=>item.id===model)?.billing==="local"
+      ? async()=>{
+        if(transport==="device")await deviceRequest("stop",{model});
+        else if(transport==="companion")await bridgeRequest("ollama/stop",bridgeToken,{baseUrl:ollamaUrl,model});
+        else await unloadOllama(ollamaUrl,model);
+      }:undefined;
+    if(hintTimer.current)clearTimeout(hintTimer.current);
+    setGenerationStatus("");
+    const request=generation.current.start(unload);
+    const signal=request.controller.signal;
     if (!historyId) setHistoryId(crypto.randomUUID());
     setInput(""); setSlashDismissed(false); const next = [...messages, { role: "user" as const, content: text }]; setMessages(next); setSending(true);
     if (!sessionTitle) setSessionTitle(text.length > 48 ? text.slice(0, 48) + "…" : text);
@@ -778,15 +815,15 @@ export default function App() {
         {role: "user", content: requestMessage}
       ];
       const nativeData = providerKind === "ollama" && transport !== "direct"
-        ? transport === "device" ? await deviceRequest("chat", {model, messages: conversation})
-        : await bridgeRequest("ollama/chat", bridgeToken, {baseUrl: ollamaUrl, model, messages: conversation})
+        ? transport === "device" ? await deviceRequest("chat", {model, messages: conversation},fetch,signal)
+        : await bridgeRequest("ollama/chat", bridgeToken, {baseUrl: ollamaUrl, model, messages: conversation},fetch,signal)
         : null;
       const compatibleData = providerKind === "compatible" ? await bridgeRequest("chat", bridgeToken, {
         baseUrl: compatibleUrl, apiKey: providerApiKey.trim(), model, messages: conversation
-      }) : null;
+      },fetch,signal) : null;
       const response = providerKind === "compatible" || nativeData ? null : providerKind === "ollama"
         ? await ollamaFetch(ollamaUrl, "/api/chat", {
-          method: "POST",
+          method: "POST", signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             model,
@@ -795,12 +832,14 @@ export default function App() {
           })
         })
         : await fetch("/api/chat", {
-          method: "POST",
+          method: "POST", signal,
           headers: { "Content-Type": "application/json", ...(providerApiKey.trim() ? { Authorization: `Bearer ${providerApiKey.trim()}` } : {}) },
           body: JSON.stringify({ provider: providerKind, message: requestMessage, sessionId, model, history: conversation.slice(1, -1), fileContext: fileContext.slice(0, 2500) })
         });
       const data = response ? await response.json() : nativeData || compatibleData;
+      signal.throwIfAborted();
       if (response && !response.ok) throw new Error(data.details || data.error || "Request failed. Check the AI provider configuration.");
+      generation.current.finish(request);
       const answer = providerKind === "ollama" ? data.message?.content : data.answer;
       if (data.sessionId) setSessionId(data.sessionId);
       setMessages([...next, { role: "assistant", content: answer || "No response returned.", model: data.model || model, sources: retrieved.labels }]);
@@ -814,6 +853,7 @@ export default function App() {
       if (providerKind === "openrouter") setQuota(data.quota || null);
 
     } catch (err) {
+      if(signal.aborted)return;
       const localNetworkError = providerKind === "ollama" && transport === "direct" && err instanceof TypeError;
       if (localNetworkError) {
         resetConnection();
@@ -822,7 +862,7 @@ export default function App() {
       }
       setMessages([...next, { role: "assistant", content: localNetworkError ? "Lost the local Ollama connection. Reconnect in Settings and retry." : err instanceof Error ? err.message : "Request failed. Check the AI provider configuration." }]);
     }
-    finally { setSending(false); inputRef.current?.focus(); }
+    finally { generation.current.finish(request);setSending(false); inputRef.current?.focus(); }
   }
   const filteredCommands = filterCommands(query);
   const filteredHistory = searchHistory(history, historyQuery);
@@ -875,10 +915,10 @@ export default function App() {
         {!provider && <div className="term-provider-note">AI provider not configured <button onClick={() => setPalette("settings")}>Configure <span>→</span></button></div>}
       </section> : <section className="term-conversation"><div className="term-conversation-head"><span><MessageSquare size={13} /> {sessionTitle || "New session"}</span><button onClick={openCommands}><Command size={13} /> Commands</button></div>
         {messages.map((m, i) => <article key={i} className={"term-message " + m.role}><div className="term-message-label">{m.role === "user" ? "› you" : "◆ assistant"} {m.role === "assistant" && m.model && <span>{m.model}</span>}</div><div className="term-message-body">{m.content.split("\n").map((line, n) => <p key={n}>{line || "\u00a0"}</p>)}</div>{m.sources && m.sources.length > 0 && <div className="source-used"><strong>Sources supplied</strong>{m.sources.map(source => <small key={source}>{source}</small>)}</div>}{m.role === "assistant" && <button className="term-copy" onClick={() => { void navigator.clipboard?.writeText(m.content); notify("Copied response"); }}><FileText size={12} /> Copy</button>}</article>)}
-        {sending && <div className="term-thinking"><LoaderCircle size={13} className="term-spin" /> Thinking...</div>}<div ref={endRef} />
+        {sending && !generationStatus && <div className="term-thinking"><LoaderCircle size={13} className="term-spin" /> Thinking… <small><kbd>Esc</kbd> interrupt · <kbd>Esc Esc</kbd> stop</small></div>}{generationStatus&&<div className="term-thinking generation-status" role="status">{stopping&&<LoaderCircle size={13} className="term-spin"/>}{generationStatus}</div>}<div ref={endRef} />
       </section>}
     </main>
-    {messages.length > 0 && <footer className="term-footer"><form className="term-composer" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={2} /><div className="term-input-bottom"><button type="button" className="term-mode" onClick={() => setMode(v => v === "Build" ? "Plan" : "Build")}><span className="term-agent-dot" /> {mode} <ChevronDown size={11} /></button>{models.length > 1 ? <button type="button" className="term-model" title={model} onClick={() => setPalette("models")}>{model} <ChevronDown size={11} /></button> : model && <span className="term-model-label" title={model}>{model}</span>}<span className="term-footer-spacer" /><span className="term-enter-hint"><kbd>Enter</kbd> send</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form><div className="term-footer-meta"><span><GitBranch size={11} /> main</span><span>{provider ? "● Connected" : "○ Not connected"}</span><button onClick={openCommands}><Command size={11} /> Commands</button></div></footer>}
+    {messages.length > 0 && <footer className="term-footer"><form className="term-composer" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={2} /><div className="term-input-bottom"><button type="button" className="term-mode" onClick={() => setMode(v => v === "Build" ? "Plan" : "Build")}><span className="term-agent-dot" /> {mode} <ChevronDown size={11} /></button>{models.length > 1 ? <button type="button" className="term-model" title={model} onClick={() => setPalette("models")}>{model} <ChevronDown size={11} /></button> : model && <span className="term-model-label" title={model}>{model}</span>}<span className="term-footer-spacer" /><span className="term-enter-hint">{sending?<><kbd>Esc</kbd> interrupt</>:<><kbd>Enter</kbd> send</>}</span>{sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={handleGenerationEscape}><Square size={14} fill="currentColor"/></button>:<button type="submit" disabled={!input.trim() || sending || stopping} aria-label="Send"><ArrowUp size={14} /></button>}</div></form><div className="term-footer-meta"><span><GitBranch size={11} /> main</span><span>{provider ? "● Connected" : "○ Not connected"}</span><button onClick={openCommands}><Command size={11} /> Commands</button></div></footer>}
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
       {palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "agents" ? "Select agent" : palette === "settings" ? "Settings" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
@@ -987,7 +1027,7 @@ export default function App() {
           <div className="help-command"><span>New line</span><kbd>Shift+Enter</kbd></div>
           <div className="help-command"><span>Build / Plan agent picker</span><kbd>Tab</kbd></div>
           <div className="help-command"><span>Navigate commands</span><kbd>↑ / ↓</kbd></div>
-          <div className="help-command"><span>Close menu / dismiss suggestions</span><kbd>Esc</kbd></div>
+          <div className="help-command"><span>Interrupt AI response</span><kbd>Esc</kbd></div><div className="help-command"><span>Stop response / unload local Ollama model</span><kbd>Esc Esc</kbd></div><div className="help-command"><span>Close menu / dismiss suggestions</span><kbd>Esc</kbd></div>
         </div><p>On Mac use Option instead of Alt. Some operating-system or browser shortcuts may take priority; slash commands also work without a keyboard shortcut.</p>
       </div>}
       {palette === "files" && <div className={"term-workspace workspace-upgraded"+(dragOver?" is-dragging":"")}

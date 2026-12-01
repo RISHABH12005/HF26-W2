@@ -67,3 +67,21 @@ test("local device chat goes only to same origin endpoint",async()=>{
   });
   assert.equal(result.context_length,4096);
 });
+
+
+import {unloadOllama} from "../src/ui/ollama.ts";
+test("unload uses a single local model and requires Ollama confirmation",async()=>{
+  await unloadOllama("http://127.0.0.1:11434","qwen:7b",async(url,opts)=>{
+    assert.equal(url,"http://127.0.0.1:11434/api/generate");
+    assert.deepEqual(JSON.parse(opts.body),{model:"qwen:7b",keep_alive:0,stream:false});
+    assert.equal(opts.redirect,"error");
+    return Response.json({done:true,done_reason:"unload"});
+  });
+  await assert.rejects(unloadOllama("http://127.0.0.1:11434","qwen",async()=>Response.json({done:true})),/did not confirm/);
+});
+test("device request propagates AbortSignal",async()=>{
+  const c=new AbortController();
+  await assert.rejects(deviceRequest("chat",{model:"qwen"},async(_url,opts)=>{
+    c.abort();opts.signal.throwIfAborted();
+  },c.signal),{name:"AbortError"});
+});

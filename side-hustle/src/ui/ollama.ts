@@ -4,7 +4,7 @@ type LocalRequestInit = RequestInit & { targetAddressSpace: "loopback" };
 export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 
 /** Do not send requests through the hosting server or follow redirects off loopback. */
-export function ollamaFetch(baseUrl: string, route: "/api/tags" | "/api/chat" | "/api/ps", init: RequestInit = {}, fetcher = fetch) {
+export function ollamaFetch(baseUrl: string, route: "/api/tags" | "/api/chat" | "/api/ps" | "/api/generate", init: RequestInit = {}, fetcher = fetch) {
   const options: LocalRequestInit = {
     ...init,
     mode: "cors",
@@ -87,12 +87,22 @@ export async function ollamaRuntimeContext(baseUrl: string, model: string, fetch
     return r.ok ? runtimeContext(await r.json(), model) : null;
   } catch { return null; }
 }
-export async function deviceRequest(action: "models" | "chat", body: object, fetcher = fetch) {
+export async function deviceRequest(action: "models" | "chat" | "stop", body: object, fetcher = fetch, signal?:AbortSignal) {
+  const timeout=AbortSignal.timeout(action==="chat"?250000:action==="stop"?20000:8000);
   const r = await fetcher("/api/device/ollama/" + action, {
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
-    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(action === "models" ? 8000 : 250000)
+    cache:"no-store",redirect:"error",signal:signal?AbortSignal.any([signal,timeout]):timeout
   });
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || "Local device connection failed.");
   return data;
+}
+
+
+/** Unload only the named local Ollama model, never terminate the Ollama service. */
+export async function unloadOllama(baseUrl:string,model:string,fetcher=fetch) {
+  const response=await ollamaFetch(baseUrl,"/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,keep_alive:0,stream:false}),signal:AbortSignal.timeout(15000)},fetcher);
+  if(!response.ok)throw Error("Ollama refused the model stop request.");
+  const result=await response.json();
+  if(!result.done||result.done_reason!=="unload")throw Error("Ollama did not confirm model unload.");
 }

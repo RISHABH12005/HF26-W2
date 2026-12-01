@@ -54,5 +54,26 @@ test("server workspace endpoints no longer retain or expose device files",async(
   const r=await originalFetch(base+"/api/files");assert.equal(r.status,410);
   const p=await post("/api/folders",{path:"private"});assert.equal(p.status,410);
 });
+test("cloud request disconnect propagates cancellation upstream",async()=>{
+  const previous=globalThis.fetch;
+  let started,aborted;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const cancelled=new Promise(resolve=>{aborted=resolve;});
+  globalThis.fetch=async(url,opts)=>{
+    if(!String(url).endsWith("/chat/completions"))return previous(url,opts);
+    started();
+    return new Promise((resolve,reject)=>{
+      opts.signal.addEventListener("abort",()=>{aborted();reject(opts.signal.reason);},{once:true});
+    });
+  };
+  const controller=new AbortController();
+  try{
+    const request=originalFetch(base+"/api/chat",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({provider:"openrouter",model:"test/paid",message:"hello"}),signal:controller.signal});
+    const rejected=assert.rejects(request,{name:"AbortError"});
+    await ready;controller.abort();
+    await rejected;
+    await Promise.race([cancelled,new Promise((_,reject)=>setTimeout(()=>reject(Error("Upstream not cancelled")),2000))]);
+  }finally{globalThis.fetch=previous;}
+});
 test.after(()=>{globalThis.fetch=originalFetch;server.close();});
 
