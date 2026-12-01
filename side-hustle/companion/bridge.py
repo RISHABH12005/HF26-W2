@@ -111,7 +111,7 @@ def main():
             parser.error("Use an exact HTTPS origin or HTTP localhost origin (without trailing slash).")
     token = secrets.token_urlsafe(32)
     server = ThreadingHTTPServer(("127.0.0.1", 8765), handler(origins, token))
-    print("Side Hustle local companion: http://127.0.0.1:8765", flush=True)
+    print("My AI local companion: http://127.0.0.1:8765", flush=True)
     print("Paste this session token into the website's Settings or Tools panel:", token, flush=True)
     print("Keep this terminal open. Ctrl+C stops the companion.", flush=True)
     try:
