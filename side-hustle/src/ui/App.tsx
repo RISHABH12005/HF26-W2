@@ -7,8 +7,9 @@ import { ToolsPanel } from "./ToolsPanel";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
 
 import { commands, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
-import { readHistory, saveSession, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
+import { readHistory, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
 import { SlashMenu } from "./SlashMenu";
+import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData } from "./device-storage";
 type WorkspaceFile = { path: string; content: string };
 type WorkspaceNode = { name: string; path: string; kind: "file" | "folder"; children?: WorkspaceNode[] };
 function buildWorkspaceTree(files: WorkspaceFile[], folderPaths: string[]): WorkspaceNode[] {
@@ -110,7 +111,7 @@ export default function App() {
   const [connectionError, setConnectionError] = useState("");
   const [transport, setTransport] = useState<"device" | "companion" | "direct">("direct");
   const [localDevice, setLocalDevice] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"connection" | "usage">("connection");
+  const [settingsTab, setSettingsTab] = useState<"connection" | "usage" | "storage">("connection");
   const [lastUsages, setLastUsages] = useState<Record<string, LastUsage>>({});
   const [usage, setUsage] = useState<UsageLedger>(emptyUsage);
   const [quota, setQuota] = useState<KeyQuota | null>(null);
@@ -134,50 +135,119 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [activeCommandIndex, setActiveCommandIndex] = useState(0);
   const [toast, setToast] = useState("");
+  const [store, setStore] = useState<DeviceStore|null>(null);
+  const [pendingFolder, setPendingFolder] = useState<DeviceFolder|null>(null);
+  const [storageBusy, setStorageBusy] = useState(true);
+  const [storageError, setStorageError] = useState("");
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveStatus, setSaveStatus] = useState("Not saved");
+  const [sessionSources, setSessionSources] = useState<Record<string, Source[]>>({});
+  const [preferredModel, setPreferredModel] = useState("");
+  const storageReady = !!store && !storageBusy && !saveFailed;
+  const snapshotRef = useRef<DeviceData|null>(null);
+  const saveGeneration = useRef(0);
+  const opening = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const slashOpen = !slashDismissed && isSlashInput(input) && !palette;
   const matchingSlash = slashMatches(input);
-  useEffect(() => {
+  function snapshot(): DeviceData {
+    const currentHistory = historyId && messages.length ? [{id:historyId,title:sessionTitle || "Untitled chat",updatedAt:Date.now(),messages}, ...history.filter(s=>s.id!==historyId)] : history;
+    return {version:1,history:currentHistory,usage,lastUsages,settings:{provider:providerKind,model:model || preferredModel,ollamaUrl,compatibleUrl,mode},activeId:historyId,sources,
+      sessionSources:{...sessionSources,...(historyId?{[historyId]:sources}:{})}};
+  }
+  snapshotRef.current = snapshot();
+  function openStorage() { setSettingsTab("storage"); setPalette("settings"); }
+  function requireStorage() {
+    if (storageReady) return true;
+    openStorage(); return false;
+  }
+  function applyData(data:DeviceData) {
+    resetConnection(); setProviderApiKey(""); setBridgeToken("");
+    setProviderKind(data.settings.provider); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
+    setMode(data.settings.mode); setPreferredModel(data.settings.model);
+    setHistory(data.history); setUsage(data.usage); setLastUsages(data.lastUsages); setSessionSources(data.sessionSources);
+    const active=data.history.find(s=>s.id===data.activeId);
+    setHistoryId(active?.id || ""); setMessages(active?.messages || []); setSessionTitle(active?.title || "");
+    setSources(data.sources); setSessionId(""); setInput(""); setWorkspaceFiles([]); setWorkspaceFolders([]);
+    setActiveFilePath(""); setDraftFileContent(""); setCreatingEntry(null);
+  }
+  function legacyData(data:DeviceData) {
+    // Migrate existing browser data only into a new folder; avoid merging counters twice.
     try {
-      const saved = localStorage.getItem(HISTORY_KEY);
-      if (saved) setHistory(readHistory(JSON.parse(saved)));
-    } catch { setToast("Chat history could not be read."); }
-    finally { setHistoryHydrated(true); }
-  }, []);
-  useEffect(() => {
-    if (!historyHydrated || !historyId || !messages.length) return;
-    setHistory(current => saveSession(current, {id:historyId,title:sessionTitle || "Untitled chat",updatedAt:Date.now(),messages}));
-  }, [historyHydrated, historyId, messages, sessionTitle]);
-  useEffect(() => {
-    if (!historyHydrated) return;
-    try { localStorage.setItem(HISTORY_KEY,JSON.stringify(history)); }
-    catch { setToast("Chat history could not be saved in this browser."); }
-  }, [history,historyHydrated]);
-  useEffect(() => {
-    try {
-      const savedUsage = localStorage.getItem("side-hustle-usage-v2");
-      if (savedUsage) {
-        setUsage(readUsage(JSON.parse(savedUsage)));
-      }
-      const savedLast = localStorage.getItem("side-hustle-last-usage-v1");
-      if (savedLast) setLastUsages(readLastUsages(JSON.parse(savedLast)));
-    } catch {
-      setToast("Saved usage settings could not be read; starting with a fresh meter.");
-    } finally {
-      setUsageHydrated(true);
+      const h=localStorage.getItem(HISTORY_KEY), u=localStorage.getItem("side-hustle-usage-v2"), l=localStorage.getItem("side-hustle-last-usage-v1");
+      return {...data,history:h?readHistory(JSON.parse(h)):data.history,usage:u?readUsage(JSON.parse(u)):data.usage,lastUsages:l?readLastUsages(JSON.parse(l)):data.lastUsages};
+    } catch { throw Error("Existing browser data could not be migrated. Your original browser data has been retained."); }
+  }
+  async function activateFolder(folder:DeviceFolder, initial:DeviceData, migrate:boolean) {
+    const target=new DeviceStore(folder);
+    const existing=await target.load();
+    const data=existing || decodeData(migrate?legacyData(initial):initial);
+    if (!existing) await target.save(data);
+    await rememberFolder(folder);
+    applyData(data);
+    setStore(target); setPendingFolder(null); setStorageError(""); setSaveFailed(false); setSaveStatus("Saved to device");
+    setHistoryHydrated(true); setUsageHydrated(true);
+    // Remove only after a successful migration into an empty folder.
+    if (!existing && migrate) {
+      try { for(const key of [HISTORY_KEY,"side-hustle-usage-v2","side-hustle-last-usage-v1"]) localStorage.removeItem(key); } catch {}
     }
-  }, []);
-  useEffect(() => {
-    if (!usageHydrated) return;
+  }
+  useEffect(()=>{
+    if(opening.current) return;
+    opening.current=true;
+    void (async()=>{
+      try {
+        if (!supported()) throw Error("Use desktop Chrome or Edge to choose a local folder.");
+        const folder=await rememberedFolder();
+        if(folder){
+          setPendingFolder(folder);
+          if(await permitted(folder)==="granted") { await activateFolder(folder,snapshotRef.current!,true); return; }
+        }
+      } catch (e) {setStorageError(e instanceof Error?e.message:"Unable to open local storage.");}
+      finally {setStorageBusy(false);}
+      openStorage();
+    })();
+  },[]);
+  async function chooseStorage(resume=false) {
+    if(storageBusy || sending || connecting || savingFile || loadingFiles) return;
+    setStorageBusy(true);
+    const initial=snapshotRef.current!;
     try {
-      localStorage.setItem("side-hustle-usage-v2", JSON.stringify(usage));
-      localStorage.setItem("side-hustle-last-usage-v1", JSON.stringify(lastUsages));
-    } catch {
-      setToast("Usage could not be saved in this browser.");
-    }
-  }, [usage, lastUsages, usageHydrated]);
+      const folder=resume && pendingFolder ? pendingFolder : await pickFolder();
+      if(resume && await requestAccess(folder)!=="granted") throw Error("Folder access was not granted.");
+      await store?.flush();
+      await activateFolder(folder,initial,!store);
+    } catch(e) {
+      if(!(e instanceof Error && e.name==="AbortError")) setStorageError(e instanceof Error?e.message:"Unable to access folder.");
+    } finally {setStorageBusy(false);}
+  }
+  async function retrySave() {
+    if(!store || storageBusy) return;
+    setStorageBusy(true);
+    try {
+      if(await requestAccess(store.folder)!=="granted") throw Error("Folder access was not granted.");
+      await store.save(decodeData(snapshotRef.current!));
+      setSaveFailed(false);setStorageError("");setSaveStatus("Saved to device");
+    } catch(e){setStorageError(e instanceof Error?e.message:"Unable to save local data.");}
+    finally{setStorageBusy(false);}
+  }
+  useEffect(()=>{
+    if(!historyHydrated || !historyId || !messages.length) return;
+    setHistory(current=>[{id:historyId,title:sessionTitle||"Untitled chat",updatedAt:Date.now(),messages},...current.filter(s=>s.id!==historyId)]);
+    setSessionSources(current=>({...current,[historyId]:sources}));
+  },[historyHydrated,historyId,messages,sessionTitle,sources]);
+  useEffect(()=>{
+    if(!store || storageBusy || saveFailed || !usageHydrated) return;
+    const generation=++saveGeneration.current;
+    setSaveStatus("Saving…");
+    void store.save(decodeData(snapshotRef.current!)).then(()=>{
+      if(generation===saveGeneration.current) setSaveStatus("Saved to device");
+    },e=>{
+      if(generation===saveGeneration.current){setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
+    });
+  },[store,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,model,preferredModel,ollamaUrl,compatibleUrl,mode,usageHydrated,saveFailed]);
   useEffect(() => {
     if (["127.0.0.1", "localhost"].includes(window.location.hostname)) {
       fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(data => setLocalDevice(data.localDevice === true)).catch(() => {});
@@ -204,7 +274,7 @@ export default function App() {
   }
   function restoreSession(session: ChatSession) {
     if (sending || connecting) { notify("Wait for the current request to finish."); return; }
-    setSources([]); setMessages(session.messages); setHistoryId(session.id); setSessionTitle(session.title); setSessionId(""); setInput(""); setPalette(null);
+    setSources(sessionSources[session.id] || []); setMessages(session.messages); setHistoryId(session.id); setSessionTitle(session.title); setSessionId(""); setInput(""); setPalette(null);
     setSlashDismissed(false); setTimeout(()=>inputRef.current?.focus(),30);
   }
   function removeSession(id: string) {
@@ -212,7 +282,8 @@ export default function App() {
     setHistory(current=>current.filter(s=>s.id!==id));
     setDeleteHistoryId("");
     if (id===historyId) newSession();
-    notify("Chat removed from browser history.");
+    setSessionSources(current=>Object.fromEntries(Object.entries(current).filter(([key])=>key!==id)));
+    notify("Chat removed from local history.");
   }
   function changeInput(value: string) { setInput(value); setSlashIndex(0); setSlashDismissed(false); }
   function chooseSlash(command: AppCommand) { setInput(""); setSlashIndex(0); setSlashDismissed(false); runCommand(command.id); }
@@ -267,7 +338,7 @@ export default function App() {
       }
       if (!foundModels.length) throw new Error("No compatible models were returned.");
       setModels(foundModels);
-      setModel(current => foundModels.some(item => item.id === current) ? current : foundModels[0].id);
+      setModel(current => foundModels.some(item => item.id === (current || preferredModel)) ? (current || preferredModel) : foundModels[0].id);
       setQuota(keyQuota);
       setProvider(true);
       notify(`${providerNames[providerKind]} connected — choose your model`);
@@ -301,14 +372,13 @@ export default function App() {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
   }
   async function loadWorkspace() {
+    if (!requireStorage() || !store) return;
     setLoadingFiles(true);
     setFileError("");
     try {
-      const response = await fetch("/api/files");
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to load workspace files.");
-      setWorkspaceFiles(Array.isArray(data.files) ? data.files : []);
-      setWorkspaceFolders(Array.isArray(data.folders) ? data.folders : []);
+      const data = await listWorkspace(store.folder);
+      setWorkspaceFiles(data.files);
+      setWorkspaceFolders(data.folders);
       setExpandedFolders(new Set(["src"]));
     } catch (err) {
       setFileError(err instanceof Error ? err.message : "Unable to load workspace files.");
@@ -317,6 +387,7 @@ export default function App() {
     }
   }
   function openFiles() {
+    if (!requireStorage()) return;
     setPalette("files");
     setQuery("");
     void loadWorkspace();
@@ -331,7 +402,7 @@ export default function App() {
       case "settings": setPalette("settings"); break;
       case "history": setHistoryQuery(""); setDeleteHistoryId(""); setPalette("search"); break;
       case "workspace": openFiles(); break;
-      case "tools": setPalette("tools"); break;
+      case "tools": if(requireStorage()) setPalette("tools"); break;
       case "help": setPalette("help"); break;
     }
   }
@@ -357,17 +428,11 @@ export default function App() {
     setExpandedFolders(next);
   }
   async function saveWorkspaceFile() {
-    if (!activeFilePath || savingFile) return;
+    if (!activeFilePath || savingFile || !requireStorage() || !store) return;
     setSavingFile(true);
     setFileError("");
     try {
-      const response = await fetch("/api/files", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: activeFilePath, content: draftFileContent }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to save file.");
+      await saveFile(store.folder,activeFilePath,draftFileContent);
       setWorkspaceFiles(current => current.map(file => file.path === activeFilePath
         ? { ...file, content: draftFileContent }
         : file));
@@ -381,23 +446,18 @@ export default function App() {
   async function createWorkspaceEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const path = entryPath.trim();
-    if (!path) return;
+    if (!path || !requireStorage() || !store) return;
     setFileError("");
     try {
       const isFolder = creatingEntry === "folder";
-      const response = await fetch(isFolder ? "/api/folders" : "/api/files", {
-        method: isFolder ? "POST" : "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(isFolder ? { path } : { path, content: "" }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || `Unable to create ${creatingEntry}.`);
+      if(isFolder) await createFolder(store.folder,path);
+      else await saveFile(store.folder,path,"",true);
+      const data = await listWorkspace(store.folder);
+      setWorkspaceFiles(data.files);setWorkspaceFolders(data.folders);
       if (isFolder) {
-        setWorkspaceFolders(current => [...current, path]);
         expandWorkspacePath(path);
         notify("Folder created");
       } else {
-        setWorkspaceFiles(current => [...current, { path, content: "" }]);
         setActiveFilePath(path);
         setDraftFileContent("");
         expandWorkspacePath(path);
@@ -418,7 +478,8 @@ export default function App() {
       if (match) chooseSlash(match); else notify("No matching command. Press Esc to send as text.");
       return;
     }
-    if (!provider || !model) { setPalette("settings"); return; }
+    if (!requireStorage()) return;
+    if (!provider || !model) { setSettingsTab("connection"); setPalette("settings"); return; }
     if (!historyId) setHistoryId(crypto.randomUUID());
     setInput(""); setSlashDismissed(false); const next = [...messages, { role: "user" as const, content: text }]; setMessages(next); setSending(true);
     if (!sessionTitle) setSessionTitle(text.length > 48 ? text.slice(0, 48) + "…" : text);
@@ -515,10 +576,11 @@ export default function App() {
         <span className="term-brand-name">Side Hustle <strong>Code</strong></span>
       </div>
       <span className="term-topbar-divider" />
-      <button className="term-topbar-action source-tools-trigger" disabled={sending} onClick={() => setPalette("tools")}><FileText size={14} /> Tools & sources {sources.length > 0 && <strong>({sources.length})</strong>}</button>
+      <button className="term-topbar-action source-tools-trigger" disabled={sending} onClick={() => {if(requireStorage()) setPalette("tools");}}><FileText size={14} /> Tools & sources {sources.length > 0 && <strong>({sources.length})</strong>}</button>
       <button className="term-topbar-action term-workspace-link" onClick={openFiles}><Folder size={14} /> Workspace</button>
       <div className="term-topbar-spacer" />
       <button className="term-topbar-action term-commands-link" aria-label="Commands" onClick={openCommands}><Command size={14} /><span>Commands</span><kbd>Ctrl K</kbd></button>
+      <button className="term-storage-link" onClick={openStorage} title={store ? store.folder.name+" · "+saveStatus : "Choose local storage"}><FolderOpen size={14}/><span>{storageReady?saveStatus:saveFailed?"Save failed":"Choose storage"}</span></button>
       <button className="term-topbar-icon" onClick={() => setPalette("settings")} aria-label="Settings"><Settings2 size={15} /></button>
     </header>
     <main className="term-main">
@@ -527,7 +589,8 @@ export default function App() {
         <div className="term-logo">Side Hustle <span>Code</span></div>
         <div className="term-subtitle">Connect your model. Give it real-world information.</div>
         <form className="term-welcome-input" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={3} /><div className="term-input-bottom"><span><span className="term-agent-dot" /> {mode}{model && <><span className="term-muted"> · </span>{model}</>}</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form>
-        <div className="term-hint"><button className="source-tools-trigger" onClick={() => setPalette("tools")}>+ Add website, PDF, image or GitHub source</button></div><div className="term-hint"><kbd>Enter</kbd> send <span className="term-hint-sep">·</span> <kbd>Tab</kbd> agents <span className="term-hint-sep">·</span> <kbd>/</kbd> commands <span className="term-hint-sep">·</span> <kbd>Alt+7</kbd> help</div>
+        <div className="term-hint"><button className="source-tools-trigger" onClick={() => {if(requireStorage()) setPalette("tools");}}>+ Add website, PDF, image or GitHub source</button></div><div className="term-hint"><kbd>Enter</kbd> send <span className="term-hint-sep">·</span> <kbd>Tab</kbd> agents <span className="term-hint-sep">·</span> <kbd>/</kbd> commands <span className="term-hint-sep">·</span> <kbd>Alt+7</kbd> help</div>
+        {!storageReady && <div className="term-provider-note">Choose where to save your data <button onClick={openStorage}>Select folder →</button></div>}
         {!provider && <div className="term-provider-note">AI provider not configured <button onClick={() => setPalette("settings")}>Configure <span>→</span></button></div>}
       </section> : <section className="term-conversation"><div className="term-conversation-head"><span><MessageSquare size={13} /> {sessionTitle || "New session"}</span><button onClick={openCommands}><Command size={13} /> Commands</button></div>
         {messages.map((m, i) => <article key={i} className={"term-message " + m.role}><div className="term-message-label">{m.role === "user" ? "› you" : "◆ assistant"} {m.role === "assistant" && m.model && <span>{m.model}</span>}</div><div className="term-message-body">{m.content.split("\n").map((line, n) => <p key={n}>{line || "\u00a0"}</p>)}</div>{m.sources && m.sources.length > 0 && <div className="source-used"><strong>Sources supplied</strong>{m.sources.map(source => <small key={source}>{source}</small>)}</div>}{m.role === "assistant" && <button className="term-copy" onClick={() => { void navigator.clipboard?.writeText(m.content); notify("Copied response"); }}><FileText size={12} /> Copy</button>}</article>)}
@@ -540,13 +603,26 @@ export default function App() {
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "agents" && <div className="term-palette-list">{["Build", "Plan"].map(m => <button key={m} onClick={() => { setMode(m as "Build" | "Plan"); setPalette(null); }}><span className="term-command-icon">›</span><span><strong>{m}</strong><small>{m === "Build" ? "Implement and solve tasks" : "Analyze and propose a plan"}</small></span>{m === mode && <span className="term-orange">✓</span>}</button>)}</div>}
-      {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} />}
+      {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} archiveFile={async file=>{if(!store || !storageReady) throw Error("Choose your local storage folder first.");await archiveAttachment(store.folder,file);}} />}
       {palette === "settings" && <div className="term-settings compact-settings" tabIndex={0} aria-label="AI provider settings">
         <div className="settings-tabs" role="tablist" aria-label="Settings sections">
           <button role="tab" type="button" aria-selected={settingsTab === "connection"} onClick={() => setSettingsTab("connection")}>Connection</button>
+          <button role="tab" type="button" aria-selected={settingsTab === "storage"} onClick={openStorage}>Storage</button>
           <button role="tab" type="button" aria-selected={settingsTab === "usage"} onClick={() => setSettingsTab("usage")}>Usage <span>{tokenCount.toLocaleString()}</span></button>
         </div>
-        {settingsTab === "connection" ? <>
+        {settingsTab === "storage" ? <>
+          <div className="connection-heading"><div><h2>Local storage</h2><p>Choose a folder on your computer to keep your AI workspace.</p></div><span className={"provider-status"+(storageReady?" online":"")}>{storageReady?"● Local": "○ Setup required"}</span></div>
+          <div className="device-address storage-location"><FolderOpen size={20}/><div><strong>{store?.folder.name || pendingFolder?.name || "No folder selected"}</strong><small>{storageReady?saveStatus:pendingFolder?"Permission required":"Your data stays on your device"}</small></div></div>
+          {storageError && <p className="term-settings-error" role="alert">{storageError}</p>}
+          <div className="term-settings-actions">
+            {store && saveFailed && <button type="button" className="term-settings-connect" disabled={storageBusy} onClick={()=>void retrySave()}>Retry save</button>}
+            {pendingFolder && <button type="button" className="term-settings-connect" disabled={storageBusy||sending||connecting||savingFile||loadingFiles} onClick={()=>void chooseStorage(true)}>Restore folder access</button>}
+            <button type="button" className="term-settings-connect" disabled={storageBusy||sending||connecting||savingFile||loadingFiles||!supported()} onClick={()=>void chooseStorage()}>{storageBusy?"Opening…":store?"Open another folder":"Choose storage folder"}</button>
+          </div>
+          <div className="source-tool-card"><strong>Stored automatically</strong><small>side-hustle-data.json — chats, extracted sources, model settings and token usage</small><small>workspace/ — editable project files</small><small>attachments/ — copies of imported documents and images</small></div>
+          <p className="term-settings-note">Open an existing folder to load its saved data or choose a new folder. A new folder copies current chat data and settings, but does not move project files or original attachments. Original files remain on disk; archived attachments are kept even when detached from a chat. API keys and companion tokens are never saved. Local AI requests stay local; cloud models receive the prompts and selected excerpts you send.</p>
+          <p className="term-settings-note">Desktop Chrome or Edge is required. The browser may ask again for folder permission when reopened. Choose a dedicated folder, not a system folder. Keep this folder private; the data file is not encrypted.</p>
+        </> : settingsTab === "connection" ? <>
           <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{provider ? "● Connected" : "○ Offline"}</span></div>
           <div className="provider-modes">
             <button type="button" aria-pressed={local} disabled={sending || connecting} onClick={() => changeProvider("ollama")}><strong>Local device</strong><small>Installed Ollama models</small></button>
@@ -559,7 +635,7 @@ export default function App() {
               <label>Companion session token (optional)<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={event => { resetConnection(); setBridgeToken(event.target.value); }} placeholder="From the local companion terminal" /></label>
               <p>When a token is provided, the app uses the companion instead of browser-to-Ollama CORS. Local desktop mode uses its same-origin connection first.</p>
               <code>{`python companion/bridge.py --origin "${window.location.origin}"`}</code>
-              <button type="button" onClick={() => setPalette("tools")}>Open companion setup</button>
+              <button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Open companion setup</button>
             </details>
           </> : <>
             <label>Provider<select disabled={connecting || sending} value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
@@ -568,7 +644,7 @@ export default function App() {
             {providerKind === "compatible" && <>
               <label>Server base URL<input disabled={connecting || sending} value={compatibleUrl} onChange={event => { resetConnection(); setCompatibleUrl(event.target.value); }} placeholder="http://127.0.0.1:1234/v1" /></label>
               <label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion" /></label>
-              <button type="button" onClick={() => setPalette("tools")}>Local companion setup</button>
+              <button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Local companion setup</button>
             </>}
             <label>API key{providerKind === "compatible" && " (optional for local servers)"}<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label>
             <p className="term-settings-note">Key is held in tab memory; never saved by this app.</p>
@@ -609,13 +685,13 @@ export default function App() {
           </div>}
           <div className="usage-detail"><span>Reported / estimated API cost</span><strong>{formatUsd(totals.spend)}</strong></div>
           {totals.unknownRequests > 0 && <p className="term-settings-note">{totals.unknownRequests} requests have unknown costs; excluded from total.</p>}
-          <p className="term-settings-note">Counts cover only requests made in this browser. They do not include usage in other apps or devices. No manual budget or token target needed.</p>
+          <p className="term-settings-note">Counts cover only requests recorded in this local data folder. They do not include usage in other apps or devices. No manual budget or token target needed.</p>
           <button type="button" className="use-model-button" onClick={() => setSettingsTab("connection")}>Back to connection</button>
         </>}
       </div>}
       {palette === "search" && <div className="history-panel">
         <div className="term-palette-search"><Search size={16}/><input autoFocus value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder="Search saved chats..." aria-label="Search chat history"/></div>
-        <p className="history-note">Saved on this browser only. Up to 40 recent chats, last 100 messages each, within storage limits. API keys and raw attachments are not saved as settings; text in chat is saved. Reopened chats do not restore attached sources.</p>
+        <p className="history-note">Saved in your selected local folder. Reopening a chat restores its attached extracted sources. API keys and companion tokens are never saved.</p>
         <div className="history-list">{filteredHistory.length ? filteredHistory.map(session=><div className="history-row" key={session.id}>
           <button className="history-open" disabled={sending || connecting} onClick={()=>restoreSession(session)}><MessageSquare size={17}/><span><strong>{session.title}</strong><small>{new Date(session.updatedAt).toLocaleString()} · {session.messages.length} messages</small></span><ChevronRight size={16}/></button>
           {deleteHistoryId===session.id ? <div className="history-delete-confirm"><span>Remove this chat?</span><button type="button" onClick={()=>removeSession(session.id)}>Remove</button><button type="button" onClick={()=>setDeleteHistoryId("")}>Cancel</button></div> : <button className="history-delete" type="button" disabled={sending || connecting} onClick={()=>setDeleteHistoryId(session.id)} aria-label={"Remove "+session.title} title="Remove from history"><X size={16}/></button>}
@@ -635,7 +711,7 @@ export default function App() {
       </div>}
       {palette === "files" && <div className="term-workspace">
         <div className="term-workspace-toolbar">
-          <div><Terminal size={13} /><span>Workspace</span></div>
+          <div><Terminal size={13} /><span>Workspace · {store?.folder.name}/workspace</span></div>
           <button type="button" onClick={() => { setCreatingEntry("file"); setEntryPath(""); setFileError(""); }}><Plus size={12} /> File</button>
           <button type="button" onClick={() => { setCreatingEntry("folder"); setEntryPath(""); setFileError(""); }}><Plus size={12} /> Folder</button>
         </div>

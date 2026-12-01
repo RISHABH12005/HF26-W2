@@ -506,3 +506,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
  .slash-menu-list { max-height: min(210px,30dvh); }
  .term-welcome { max-height:100%; overflow:auto; }
 }
+
+.term-storage-link { display:flex; align-items:center; gap:6px; background:transparent; color:var(--accent); border:0; font:inherit; font-size:13px; padding:7px; }
+.storage-location { justify-content:flex-start; gap:12px; }
+.storage-location > svg { flex-shrink:0; color:var(--accent); }
+.storage-location strong { overflow-wrap:anywhere; }
+@media(max-width:640px) { .term-storage-link span { display:none; } .settings-tabs button {font-size:13px;gap:4px;padding:8px 3px;} }

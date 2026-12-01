@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DeviceStore, decodeData, pathParts, saveFile, createFolder, listWorkspace, archiveAttachment } from "../src/ui/device-storage.ts";
+import { emptyUsage } from "../src/ui/providers.ts";
+const notFound=()=>new DOMException("missing","NotFoundError");
+class Dir {
+  kind="directory"; children=new Map();
+  async getDirectoryHandle(name,{create=false}={}) {
+    if(!this.children.has(name)){if(!create)throw notFound();this.children.set(name,new Dir());}
+    const item=this.children.get(name);if(item.kind!=="directory")throw new DOMException("not directory","TypeMismatchError");return item;
+  }
+  async getFileHandle(name,{create=false}={}) {
+    if(!this.children.has(name)){if(!create)throw notFound();this.children.set(name,new DiskFile());}
+    const item=this.children.get(name);if(item.kind!=="file")throw new DOMException("not file","TypeMismatchError");return item;
+  }
+  async *entries(){yield* this.children.entries();}
+}
+class DiskFile {
+  kind="file"; value=new Blob([]);
+  async getFile(){return this.value;}
+  async createWritable(){let value;return {write:async data=>{value=new Blob([data]);},close:async()=>{this.value=value;},abort:async()=>{}};}
+}
+const data=()=>({version:1,history:[{id:"1",title:"Chat",updatedAt:1,messages:[{role:"user",content:"hello"}]}],usage:emptyUsage(),lastUsages:{},settings:{provider:"ollama",model:"7b",ollamaUrl:"http://127.0.0.1:11434",compatibleUrl:"http://127.0.0.1:1234/v1",mode:"Build"},activeId:"1",sources:[],sessionSources:{}});
+test("disk history retains full messages and sources and strips credential fields",()=>{
+  const d=data();
+  d.history[0].messages=Array.from({length:120},()=>({role:"user",content:"x".repeat(22000)}));
+  d.settings.apiKey="secret";d.settings.bridgeToken="secret";d.settings.compatibleUrl="https://user:secret@example.com/v1?key=secret";
+  d.sessionSources["1"]=[{id:"x",label:"doc.pdf",text:"Document text",kind:"file",truncated:false}];
+  const result=decodeData(d);
+  assert.equal(result.history[0].messages.length,120);
+  assert.equal(result.history[0].messages[0].content.length,22000);
+  assert.equal(result.sessionSources["1"][0].text,"Document text");
+  assert.ok(!JSON.stringify(result).includes("secret"));
+});
+test("save to disk, reopen, and reject a competing writer",async()=>{
+  const folder=new Dir(), a=new DeviceStore(folder), b=new DeviceStore(folder);
+  assert.equal(await a.load(),null);
+  await a.save(data());
+  assert.deepEqual(await b.load(),data());
+  const changed=data();changed.history[0].title="updated";
+  await a.save(changed);
+  await assert.rejects(b.save(data()),/changed outside/);
+  assert.deepEqual(await new DeviceStore(folder).load(),changed);
+});
+test("corrupt existing data is not replaced",async()=>{
+  const folder=new Dir();const file=await folder.getFileHandle("side-hustle-data.json",{create:true});file.value=new Blob(["not json"]);
+  await assert.rejects(new DeviceStore(folder).load());
+  assert.equal(await file.value.text(),"not json");
+});
+test("workspace creates real nested files, preserves existing files, and rejects traversal",async()=>{
+  const folder=new Dir();
+  await createFolder(folder,"src/components");
+  await saveFile(folder,"src/app.ts","hello",true);
+  await assert.rejects(saveFile(folder,"src/app.ts","overwrite",true),/already exists/);
+  await saveFile(folder,"src/app.ts","updated");
+  assert.deepEqual(await listWorkspace(folder),{files:[{path:"src/app.ts",content:"updated"}],folders:["src","src/components"]});
+  for(const path of ["../secret","C:/secret","/etc/passwd","a\\b","a//b"])assert.throws(()=>pathParts(path));
+  await archiveAttachment(folder,new File(["contents"],"my file.pdf"));
+  const attachments=await folder.getDirectoryHandle("attachments");
+  assert.equal(attachments.children.size,1);
+  assert.equal(await [...attachments.children.values()][0].value.text(),"contents");
+});

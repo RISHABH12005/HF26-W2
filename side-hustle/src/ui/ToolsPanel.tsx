@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { bridgeRequest, filePayload, type Source } from "./tools";
 
-export function ToolsPanel({ token, setToken, sources, setSources }: {
-  token: string; setToken: (value: string) => void; sources: Source[]; setSources: (value: Source[]) => void;
+export function ToolsPanel({ token, setToken, sources, setSources, archiveFile }: {
+  token: string; setToken: (value: string) => void; sources: Source[]; setSources: (value: Source[]) => void; archiveFile: (file:File)=>Promise<void>;
 }) {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -43,7 +43,7 @@ export function ToolsPanel({ token, setToken, sources, setSources }: {
       <small>For image descriptions only, enter an installed Ollama vision model; it runs separately on localhost:11434, then passes its description to the chat model. It must be a vision model you have already installed.</small>
       <input type="file" aria-label="Attach document or image" disabled={busy || !token.trim() || sources.length >= 6} accept=".pdf,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.py,.js,.ts,.tsx,.html,.css,.java,.c,.cpp,.rs,.go,.sql,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" onChange={async e => {
         const file = e.currentTarget.files?.[0]; e.currentTarget.value = "";
-        if (file) { setBusy(true); try { await run({...await filePayload(file), ...(visionModel.trim() ? {visionModel: visionModel.trim()} : {})}); } catch (err) { setError(err instanceof Error ? err.message : "File could not be read."); setBusy(false); } }
+        if (file) { setBusy(true); try { const payload=await filePayload(file); await archiveFile(file); await run({...payload, ...(visionModel.trim() ? {visionModel: visionModel.trim()} : {})}); } catch (err) { setError(err instanceof Error ? err.message : "File could not be read."); setBusy(false); } }
       }} />
     </div>
     <div className="source-tool-card">
@@ -55,6 +55,7 @@ export function ToolsPanel({ token, setToken, sources, setSources }: {
     <div className="provider-heading"><strong>Attached sources ({sources.length}/6)</strong>{sources.length > 0 && <button type="button" disabled={busy} onClick={() => setSources([])}>Clear all</button>}</div>
     {!sources.length && <p className="term-settings-note">No sources attached yet.</p>}
     {sources.map(s => <div className="source-tool-card" key={s.id}><strong>{s.label}</strong><small>{s.text.length.toLocaleString()} extracted characters{s.truncated ? " · truncated" : ""}</small><details><summary>View extracted text</summary><pre>{s.text.slice(0, 4000)}{s.text.length > 4000 ? "…" : ""}</pre></details><button type="button" disabled={busy} onClick={() => setSources(sources.filter(x => x.id !== s.id))}>Remove</button></div>)}
-    <p className="term-settings-note">Sources stay in tab memory until removed or a new session starts. Local models receive them locally; cloud or remote API models receive the selected excerpts. OCR reads text, not visual objects. GitHub tools are read-only and public-only.</p>
+    <p className="term-settings-note">Extracted sources are saved with your local chats; imported files are copied to the selected folder’s attachments directory. Local models receive them locally; cloud or remote API models receive the selected excerpts. OCR reads text, not visual objects. GitHub tools are read-only and public-only.</p>
   </div>;
 }
+

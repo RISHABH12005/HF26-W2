@@ -50,4 +50,9 @@ test("OpenRouter chat accepts slash model IDs and reports usage and quota",async
   assert.equal(result.usage.inputTokens,100);
   assert.equal(result.quota.limit,10);
 });
+test("server workspace endpoints no longer retain or expose device files",async()=>{
+  const r=await originalFetch(base+"/api/files");assert.equal(r.status,410);
+  const p=await post("/api/folders",{path:"private"});assert.equal(p.status,410);
+});
 test.after(()=>{globalThis.fetch=originalFetch;server.close();});
+
