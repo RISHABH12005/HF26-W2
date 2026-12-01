@@ -1,9 +1,9 @@
-export type ProviderName = "ollama" | "openai" | "anthropic" | "google" | "openrouter";
+export type ProviderName = "ollama" | "openai" | "anthropic" | "google" | "openrouter" | "compatible";
 export type ModelOption = { id: string; label: string; price: { inputPerMillion: number; outputPerMillion: number } | null; billing?: "local" | "free" | "paid" | "cloud" | "unknown" };
 export type ModelUsage = { spend: number; unknownRequests: number; inputTokens: number; outputTokens: number; requests: number; missingTokens: number };
 export type UsageLedger = { month: string; models: Record<string, ModelUsage> };
 export type KeyQuota = { limit: number | null; remaining: number | null; reset: string | null; freeTier: boolean | null };
-export const providerNames: Record<ProviderName, string> = { ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", google: "Google Gemini", openrouter: "OpenRouter" };
+export const providerNames: Record<ProviderName, string> = { ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", google: "Google Gemini", openrouter: "OpenRouter", compatible: "OpenAI-compatible" };
 export const monthKey = () => new Date().toISOString().slice(0, 7);
 export const emptyModelUsage = (): ModelUsage => ({ spend: 0, unknownRequests: 0, inputTokens: 0, outputTokens: 0, requests: 0, missingTokens: 0 });
 export const emptyUsage = (): UsageLedger => ({ month: monthKey(), models: {} });
@@ -62,3 +62,4 @@ export function providerUsage(ledger: UsageLedger, provider: ProviderName, model
     requests: sum.requests + usage.requests, missingTokens: sum.missingTokens + usage.missingTokens
   }), emptyModelUsage());
 }
+

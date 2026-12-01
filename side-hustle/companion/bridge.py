@@ -1,0 +1,97 @@
+"""Run only on the user's computer. Exact CORS origins + ephemeral bearer token."""
+import argparse
+import hmac
+import json
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+from tools import extract, compatible
+
+MAX_BODY = 14_000_000
+
+def handler(origins, token):
+    slots = threading.BoundedSemaphore(2)
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass  # Never log credentials, documents or prompts.
+        def reply(self, status, value):
+            raw = json.dumps(value).encode()
+            self.send_response(status)
+            origin = self.headers.get("Origin")
+            if origin in origins:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        def allowed(self):
+            # Reject DNS rebinding and requests from any other website.
+            return self.headers.get("Host") in {"127.0.0.1:8765", "localhost:8765"} and self.headers.get("Origin") in origins
+        def do_OPTIONS(self):
+            if not self.allowed():
+                return self.reply(403, {"error": "Origin not allowed."})
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Vary", "Origin")
+            self.end_headers()
+        def do_POST(self):
+            if not self.allowed() or not hmac.compare_digest(self.headers.get("Authorization",""), "Bearer "+token):
+                return self.reply(403, {"error": "Companion token or browser origin rejected."})
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                return self.reply(415, {"error": "JSON required."})
+            if self.path not in {"/health", "/extract", "/models", "/chat"}:
+                return self.reply(404, {"error": "Unknown tool."})
+            if not slots.acquire(blocking=False):
+                return self.reply(429, {"error": "Companion busy. Try again shortly."})
+            try:
+                self.connection.settimeout(15)
+                size = int(self.headers.get("Content-Length", "0"))
+                if size < 1 or size > MAX_BODY:
+                    return self.reply(413, {"error": "Request too large or empty."})
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("JSON object required.")
+                if self.path == "/health":
+                    result = {"ok": True}
+                elif self.path == "/extract":
+                    result = extract(data)
+                else:
+                    result = compatible(data, self.path[1:])
+                self.reply(200, result)
+            except ValueError as exc:
+                self.reply(400, {"error": str(exc)[:250]})
+            except Exception:
+                self.reply(502, {"error": "Tool failed. Check the input, dependencies, network or model endpoint."})
+            finally:
+                slots.release()
+    return Handler
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--origin", action="append", required=True, help="Exact website origin; repeat to allow more than one.")
+    args = parser.parse_args()
+    origins = set(args.origin)
+    for origin in origins:
+        url = urlsplit(origin)
+        if url.scheme not in {"https", "http"} or not url.hostname or url.path or url.query or url.fragment or url.username or url.password or (url.scheme == "http" and url.hostname not in {"localhost","127.0.0.1"}):
+            parser.error("Use an exact HTTPS origin or HTTP localhost origin (without trailing slash).")
+    token = secrets.token_urlsafe(32)
+    server = ThreadingHTTPServer(("127.0.0.1", 8765), handler(origins, token))
+    print("Side Hustle local companion: http://127.0.0.1:8765", flush=True)
+    print("Paste this session token into the website's Tools panel:", token, flush=True)
+    print("Keep this terminal open. Ctrl+C stops the companion.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+if __name__ == "__main__":
+    main()

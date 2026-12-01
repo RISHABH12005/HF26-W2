@@ -364,3 +364,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .provider-local-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .provider-copy { margin-top: 7px; border: 1px solid #4b3b33; border-radius: 5px; padding: 6px 9px; background: #29201c; color: var(--accent); font-size: 10px; }
+
+
+/* Local source tools */
+.source-tools-trigger { color: #d3b18b; background: transparent; border: 0; cursor: pointer; font-size: 12px; }
+.source-tools-trigger:hover { color: #fff; }
+.source-tools { max-height: 68vh; overflow-y: auto; }
+.source-tools .source-tool-card { display: grid; gap: 8px; padding: 12px; border: 1px solid #393532; border-radius: 8px; min-width: 0; }
+.source-tool-card strong, .source-used small { overflow-wrap: anywhere; }
+.source-tool-card small, .source-used small { color: #aaa; display: block; }
+.source-tool-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; font-size: 11px; }
+.source-tool-card input { max-width: 100%; }
+.source-used { display: grid; gap: 4px; border-left: 2px solid #ba8651; padding: 8px 12px; margin: 10px 0; font-size: 11px; }
+@media (max-width: 600px) { .source-tools-trigger { font-size: 11px; } .term-topbar .term-workspace-link { display: none; } }

@@ -1,0 +1,60 @@
+import { useEffect, useRef, useState } from "react";
+import { bridgeRequest, filePayload, type Source } from "./tools";
+
+export function ToolsPanel({ token, setToken, sources, setSources }: {
+  token: string; setToken: (value: string) => void; sources: Source[]; setSources: (value: Source[]) => void;
+}) {
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const [visionModel, setVisionModel] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [url, setUrl] = useState("");
+  const [kind, setKind] = useState<"website" | "github">("website");
+  async function run(payload?: object) {
+    setBusy(true); setError("");
+    try {
+      if (!payload) { await bridgeRequest("health", token, {}); setConnected(true); }
+      else {
+        if (sources.length >= 6) throw new Error("Remove a source before adding another (maximum six).");
+        const result = await bridgeRequest("extract", token, payload);
+        if (!mounted.current) return;
+        setSources([...sources, {...result, id: crypto.randomUUID()}]);
+        setConnected(true); setUrl("");
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "Tool failed."); }
+    finally { setBusy(false); }
+  }
+  return <div className="term-settings source-tools">
+    <div className="provider-heading"><strong>Local tools & sources</strong><span className={"provider-status" + (connected ? " online" : "")}>{connected ? "● Connected" : "○ Not connected"}</span></div>
+    <p className="term-settings-note">Extract documents, images, public websites and GitHub repositories on your computer. Selected excerpts are included in your next AI request, even for text-only models.</p>
+    <details className="provider-help"><summary>Start the local companion</summary>
+      <p>Clone the repository and open its side-hustle folder. Install Python 3.10+, Tesseract (for images and scanned PDFs), and run:</p>
+      <code>python -m pip install -r companion/requirements.txt</code>
+      <code>{`python companion/bridge.py --origin "${window.location.origin}"`}</code>
+      <p>Copy the session token from the terminal. Keep it open and allow local-network access in the browser. Do not expose the companion to the internet.</p>
+    </details>
+    <label>Companion session token<input type="password" autoComplete="off" disabled={busy} value={token} onChange={e => { setToken(e.target.value); setConnected(false); }} placeholder="Paste token from your terminal" /></label>
+    <button type="button" className="term-settings-connect" disabled={busy || !token.trim()} onClick={() => void run()}>{busy ? "Working…" : "Test connection"}</button>
+    <div className="source-tool-card">
+      <strong>Read files & images</strong><small>PDF, text, code or image OCR · maximum 10 MB</small>
+      <label>Optional local vision-model name<input value={visionModel} disabled={busy} onChange={e => setVisionModel(e.target.value)} placeholder="Leave blank for text OCR" /></label>
+      <small>For image descriptions only, enter an installed Ollama vision model; it runs separately on localhost:11434, then passes its description to the chat model. It must be a vision model you have already installed.</small>
+      <input type="file" aria-label="Attach document or image" disabled={busy || !token.trim() || sources.length >= 6} accept=".pdf,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.py,.js,.ts,.tsx,.html,.css,.java,.c,.cpp,.rs,.go,.sql,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" onChange={async e => {
+        const file = e.currentTarget.files?.[0]; e.currentTarget.value = "";
+        if (file) { setBusy(true); try { await run({...await filePayload(file), ...(visionModel.trim() ? {visionModel: visionModel.trim()} : {})}); } catch (err) { setError(err instanceof Error ? err.message : "File could not be read."); setBusy(false); } }
+      }} />
+    </div>
+    <div className="source-tool-card">
+      <label>Read public source<select disabled={busy} value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="website">Website (HTML/text)</option><option value="github">GitHub (repository or file)</option></select></label>
+      <input type="url" aria-label="Source URL" disabled={busy} value={url} onChange={e => setUrl(e.target.value)} placeholder={kind === "github" ? "https://github.com/owner/repo" : "https://example.com/article"} />
+      <button type="button" disabled={busy || !token.trim() || !url.trim() || sources.length >= 6} onClick={() => void run({kind, url: url.trim()})}>Extract source</button>
+    </div>
+    {error && <p className="term-settings-error" role="alert">{error}</p>}
+    <div className="provider-heading"><strong>Attached sources ({sources.length}/6)</strong>{sources.length > 0 && <button type="button" disabled={busy} onClick={() => setSources([])}>Clear all</button>}</div>
+    {!sources.length && <p className="term-settings-note">No sources attached yet.</p>}
+    {sources.map(s => <div className="source-tool-card" key={s.id}><strong>{s.label}</strong><small>{s.text.length.toLocaleString()} extracted characters{s.truncated ? " · truncated" : ""}</small><details><summary>View extracted text</summary><pre>{s.text.slice(0, 4000)}{s.text.length > 4000 ? "…" : ""}</pre></details><button type="button" disabled={busy} onClick={() => setSources(sources.filter(x => x.id !== s.id))}>Remove</button></div>)}
+    <p className="term-settings-note">Sources stay in tab memory until removed or a new session starts. Local models receive them locally; cloud or remote API models receive the selected excerpts. OCR reads text, not visual objects. GitHub tools are read-only and public-only.</p>
+  </div>;
+}
