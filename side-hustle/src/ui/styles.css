@@ -612,10 +612,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .welcome-control select:disabled {cursor:default}
 .welcome-control:has(select:disabled) {opacity:.55;cursor:default}
 .welcome-control:focus-within {outline:2px solid var(--accent);outline-offset:3px}
-.welcome-mode.is-build {color:#f0b69a;background:#342720;border-color:#6c4b3b}
-.welcome-mode.is-build svg {color:#f0b69a}
-.welcome-mode.is-plan {color:#b4c6ee;background:#242d41;border-color:#485b80}
-.welcome-mode.is-plan svg {color:#b4c6ee}
 .welcome-model.is-connected>svg:first-child {color:#8fc7ad}
 .welcome-control:active:not(:disabled),.welcome-command:active:not(:disabled){transform:scale(.97)}
 .welcome-control:hover:not(:disabled),.welcome-command:hover:not(:disabled) {background:#29272e;border-color:#45414a;color:#f3c0a2}

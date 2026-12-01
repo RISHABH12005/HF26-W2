@@ -13,7 +13,7 @@ new Function("require","module","exports",code)(require,mod,mod.exports);
 const {WelcomeScreen}=mod.exports;
 
 function props(overrides={}){
-  return {input:"",inputRef:{current:{focus(){}}},onChange(){},onKeyDown(){},onSend(){},onMode(){},onSelectModel(){},models:[],onModel(){},onCommands(){},onStorage(){},mode:"Build",model:"",storageReady:true,busy:false,slashMenu:null,...overrides};
+  return {input:"",inputRef:{current:{focus(){}}},onChange(){},onKeyDown(){},onSend(){},onSelectModel(){},models:[],onModel(){},onCommands(){},onStorage(){},mode:"Build",model:"",storageReady:true,busy:false,slashMenu:null,...overrides};
 }
 function elements(node){
   if(Array.isArray(node))return node.flatMap(elements);
@@ -26,28 +26,27 @@ test("redesigned welcome keeps the brand and composer without the old clutter",(
   assert.match(html,/My <span>AI<\/span>/);
   assert.match(html,/Choose AI model/);
   assert.match(html,/Open commands/);
+  assert.doesNotMatch(html,/welcome-mode\b|Agent mode/);
   assert.doesNotMatch(html,/Build something|Debug a problem|Learn something|welcome-starter/);
   assert.doesNotMatch(html,/term-topbar|AI provider not configured|Add website|YOUR TOOL-POWERED AI WORKSPACE/);
   assert.doesNotMatch(html,/Choose where to save your data/);
   assert.match(renderToStaticMarkup(WelcomeScreen(props({storageReady:false}))),/Choose where to save your data/);
 });
 
-test("composer preserves its draft while switching mode and model directly",()=>{
+test("composer preserves its draft while switching model directly",()=>{
   const calls=[];
   const models=[{id:"local:7b",label:"Local 7B"},{id:"local:8b",label:"Local 8B"}];
-  const el=WelcomeScreen(props({input:"Existing text",models,model:"local:7b",onMode:value=>calls.push(value),onSelectModel:value=>calls.push(value),onChange:value=>calls.push("draft:"+value)}));
+  const el=WelcomeScreen(props({input:"Existing text",models,model:"local:7b",onSelectModel:value=>calls.push(value),onChange:value=>calls.push("draft:"+value)}));
   const all=elements(el);
   assert.equal(all.find(e=>e.type==="textarea").props.value,"Existing text");
-  const mode=all.find(e=>e.props["aria-label"]==="Agent mode");
+  assert.equal(all.find(e=>e.props["aria-label"]==="Agent mode"),undefined);
   const model=all.find(e=>e.props["aria-label"]==="Select AI model");
-  assert.equal(mode.props.value,"Build");
   assert.equal(model.props.value,"local:7b");
-  mode.props.onChange({target:{value:"Plan"}});
   model.props.onChange({target:{value:"local:8b"}});
-  assert.deepEqual(calls,["Plan","local:8b"]);
+  assert.deepEqual(calls,["local:8b"]);
   const plan=renderToStaticMarkup(WelcomeScreen(props({mode:"Plan",models,model:"local:8b"})));
   assert.match(plan,/What would you like to plan\?/);
-  assert.match(plan,/is-plan/);
+  assert.doesNotMatch(plan,/welcome-mode\b|Agent mode/);
   assert.match(plan,/value="local:8b" selected/);
 });
 
@@ -62,7 +61,7 @@ test("unconfigured model, commands and send controls invoke the real callbacks",
 
 test("busy controls and blank messages cannot be sent, and auto-sizing has a fallback",()=>{
   const busy=elements(WelcomeScreen(props({input:"Hello",busy:true,models:[{id:"local",label:"Local"}],model:"local"})));
-  for(const label of ["Agent mode","Select AI model","Send message"])assert.equal(busy.find(e=>e.props["aria-label"]===label).props.disabled,true);
+  for(const label of ["Select AI model","Send message"])assert.equal(busy.find(e=>e.props["aria-label"]===label).props.disabled,true);
   const blank=elements(WelcomeScreen(props({input:"  "})));
   assert.equal(blank.find(e=>e.props["aria-label"]==="Send message").props.disabled,true);
   const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
