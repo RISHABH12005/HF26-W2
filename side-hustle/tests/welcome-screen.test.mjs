@@ -13,7 +13,7 @@ new Function("require","module","exports",code)(require,mod,mod.exports);
 const {WelcomeScreen}=mod.exports;
 
 function props(overrides={}){
-  return {input:"",inputRef:{current:{focus(){}}},onChange(){},onKeyDown(){},onSend(){},onSelectModel(){},models:[],onModel(){},onCommands(){},onStorage(){},mode:"Build",model:"",storageReady:true,busy:false,slashMenu:null,...overrides};
+  return {input:"",inputRef:{current:{focus(){}}},onChange(){},onKeyDown(){},onSend(){},onSelectModel(){},models:[],onModel(){},onCommands(){},onStorage(){},model:"",storageReady:true,busy:false,slashMenu:null,...overrides};
 }
 function elements(node){
   if(Array.isArray(node))return node.flatMap(elements);
@@ -44,10 +44,10 @@ test("composer preserves its draft while switching model directly",()=>{
   assert.equal(model.props.value,"local:7b");
   model.props.onChange({target:{value:"local:8b"}});
   assert.deepEqual(calls,["local:8b"]);
-  const plan=renderToStaticMarkup(WelcomeScreen(props({mode:"Plan",models,model:"local:8b"})));
-  assert.match(plan,/What would you like to plan\?/);
-  assert.doesNotMatch(plan,/welcome-mode\b|Agent mode/);
-  assert.match(plan,/value="local:8b" selected/);
+  const selected=renderToStaticMarkup(WelcomeScreen(props({models,model:"local:8b"})));
+  assert.match(selected,/Message My AI/);
+  assert.doesNotMatch(selected,/welcome-mode\b|Agent mode/);
+  assert.match(selected,/value="local:8b" selected/);
 });
 
 test("unconfigured model, commands and send controls invoke the real callbacks",()=>{

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
@@ -12,7 +13,7 @@ new Function("require","module","exports",bundle.outputFiles[0].text)(require,mo
 const {MessageCard,ChatComposer,ConversationScreen}=mod.exports;
 const copy=async()=>true;
 function props(overrides={}){
-  return {input:"",inputRef:{current:null},onChange(){},onKeyDown(){},onSend(){},model:"",models:[],onSelectModel(){},onModel(){},onCommands(){},onInterrupt(){},sending:false,busy:false,generationStatus:"",slashMenu:null,messages:[],title:"Test chat",stopping:false,onCopy:copy,onNew(){},onHistory(){},...overrides};
+  return {input:"",inputRef:{current:null},onChange(){},onKeyDown(){},onSend(){},onCommands(){},onInterrupt(){},sending:false,busy:false,generationStatus:"",slashMenu:null,messages:[],title:"Test chat",stopping:false,onCopy:copy,onNew(){},onHistory(){},...overrides};
 }
 function elements(node){
   if(Array.isArray(node))return node.flatMap(elements);
@@ -47,23 +48,30 @@ test("user message stays literal, and chat screen has direct session and history
   assert.match(html,/aria-label="Commands"/);
   assert.doesNotMatch(html,/Agent mode|GitBranch|term-footer-meta/);
 });
-test("composer model selection, send and command controls invoke callbacks without altering draft",()=>{
+test("composer has only command and send controls and preserves draft",()=>{
   const calls=[];
-  const el=ChatComposer(props({input:"draft",models:[{id:"7b",label:"Local 7B"},{id:"8b",label:"Local 8B"}],model:"7b",onSelectModel:v=>calls.push(v),onCommands:()=>calls.push("commands"),onSend:()=>calls.push("send")}));
+  const el=ChatComposer(props({input:"draft",onCommands:()=>calls.push("commands"),onSend:()=>calls.push("send")}));
   const all=elements(el);
   assert.equal(all.find(e=>e.type==="textarea").props.value,"draft");
-  all.find(e=>e.props["aria-label"]==="Select AI model").props.onChange({target:{value:"8b"}});
+  assert.equal(all.find(e=>e.type==="select"),undefined);
   all.find(e=>e.props["aria-label"]==="Open commands").props.onClick();
   el.props.onSubmit({preventDefault(){}});
-  assert.deepEqual(calls,["8b","commands","send"]);
+  assert.deepEqual(calls,["commands","send"]);
 });
-test("pending generation disables model changes and offers interrupt, with no duplicate send",()=>{
+test("pending generation offers interrupt, with no duplicate send",()=>{
   let count=0;
-  const el=ChatComposer(props({input:"draft",sending:true,busy:true,models:[{id:"7b",label:"Local"}],model:"7b",onInterrupt:()=>count++,onSend:()=>{throw Error("unexpected send");}}));
+  const el=ChatComposer(props({input:"draft",sending:true,busy:true,onInterrupt:()=>count++,onSend:()=>{throw Error("unexpected send");}}));
   const all=elements(el);
-  assert.equal(all.find(e=>e.props["aria-label"]==="Select AI model").props.disabled,true);
+  assert.equal(all.find(e=>e.type==="select"),undefined);
   assert.equal(all.find(e=>e.props["aria-label"]==="Send message"),undefined);
   all.find(e=>e.props["aria-label"]==="Interrupt response").props.onClick();
   el.props.onSubmit({preventDefault(){}});
   assert.equal(count,1);
+});
+
+test("removed agent picker has no dialog, keyboard shortcut or hidden plan prompt",()=>{
+  const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+  assert.doesNotMatch(app,/Select agent|setPalette\("agents"\)|Plan mode:|Build \/ Plan agent picker/);
+  assert.match(app,/event\.key === "Tab" && !event\.shiftKey && matchingSlash\.length/);
+  assert.match(app,/case "model": if \(models\.length\) setPalette\("models"\)/);
 });

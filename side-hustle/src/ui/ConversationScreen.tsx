@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, ChevronDown, Command, Copy, Cpu, History, LoaderCircle, MessageSquare, Plus, Square, UserRound, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Command, Copy, History, LoaderCircle, MessageSquare, Plus, Square, UserRound, Sparkles } from "lucide-react";
 import { Children, isValidElement, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type ReactElement, type RefObject } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,23 +8,16 @@ type CopyAction = (text:string)=>Promise<boolean>;
 type ComposerProps = {
   input:string; inputRef:RefObject<HTMLTextAreaElement>; onChange:(value:string)=>void;
   onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void; onSend:()=>void;
-  model:string; models:readonly {id:string;label:string}[]; onSelectModel:(model:string)=>void;
-  onModel:()=>void; onCommands:()=>void; onInterrupt:()=>void;
+  onCommands:()=>void; onInterrupt:()=>void;
   sending:boolean; busy:boolean; generationStatus:string; slashMenu:ReactNode;
 };
 
-export function ChatComposer({input,inputRef,onChange,onKeyDown,onSend,model,models,onSelectModel,onModel,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
+export function ChatComposer({input,inputRef,onChange,onKeyDown,onSend,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
   return <form className="term-composer welcome-composer chat-composer" onSubmit={event=>{event.preventDefault();if(input.trim()&&!busy)onSend();}}>
     {slashMenu}
     <label className="welcome-sr-only" htmlFor="chat-message">Message My AI</label>
     <textarea id="chat-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder="Message My AI…" rows={2}/>
     <div className="term-input-bottom welcome-controls">
-      {models.length>0?<label className="welcome-control welcome-model is-connected" title={model||"Choose model"}>
-        <Cpu size={15}/><span>{models.find(item=>item.id===model)?.label||model||"Choose model"}</span><ChevronDown size={12}/>
-        <select aria-label="Select AI model" value={model} disabled={busy} onChange={event=>onSelectModel(event.target.value)}>
-          {!model&&<option disabled value="">Choose model</option>}{models.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </label>:<button type="button" className="welcome-control welcome-model" onClick={onModel} disabled={busy} title="Connect a provider and choose a model" aria-label="Choose AI model"><Cpu size={15}/><span>Choose model</span><ChevronDown size={12}/></button>}
       <div className="welcome-control-spacer"/>
       <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={17}/></button>
       {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}

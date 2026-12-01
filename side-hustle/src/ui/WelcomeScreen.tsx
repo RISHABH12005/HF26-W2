@@ -12,14 +12,13 @@ type Props = {
   onModel:()=>void;
   onCommands:()=>void;
   onStorage:()=>void;
-  mode:"Build"|"Plan";
   model:string;
   storageReady:boolean;
   busy:boolean;
   slashMenu:ReactNode;
 };
 
-export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelectModel,models,onModel,onCommands,onStorage,mode,model,storageReady,busy,slashMenu}:Props) {
+export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelectModel,models,onModel,onCommands,onStorage,model,storageReady,busy,slashMenu}:Props) {
   return <section className="term-welcome welcome-redesigned" aria-labelledby="welcome-title">
     <div className="welcome-hero">
       <div className="welcome-mark" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 48 48" fill="none"><path d="M24 3.5 43 14.5v19L24 44.5 5 33.5v-19L24 3.5Z" stroke="currentColor" strokeOpacity=".45" strokeWidth="1.5"/><path d="M24 11v26M11 17.5 37 30.5M37 17.5 11 30.5" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.4" strokeLinecap="round"/><path d="M24 17.5 29.6 27h-11.2L24 17.5Z" fill="currentColor"/><circle cx="24" cy="24" r="3" fill="currentColor"/></svg></div>
@@ -29,7 +28,7 @@ export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelect
     <form className="term-welcome-input welcome-composer" onSubmit={event=>{event.preventDefault();onSend();}}>
       {slashMenu}
       <label className="welcome-sr-only" htmlFor="welcome-message">Message My AI</label>
-      <textarea id="welcome-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder={mode==="Build"?"Message My AI…":"What would you like to plan?"} rows={3}/>
+      <textarea id="welcome-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder="Message My AI…" rows={3}/>
       <div className="term-input-bottom welcome-controls">
         {models.length>0?<label className="welcome-control welcome-model is-connected" title={model||"Choose model"}>
           <Cpu size={16}/><span>{models.find(item=>item.id===model)?.label||model||"Choose model"}</span><ChevronDown size={13}/>
