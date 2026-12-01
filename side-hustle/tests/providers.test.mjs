@@ -31,3 +31,19 @@ test("usage stays scoped to provider and model, handles unknown cost and resets 
   assert.equal(percentage(140,1000),14.000000000000002);
   assert.equal(percentage(1,0),null);
 });
+
+
+import { lastUsage, contextUsage } from "../src/ui/providers.ts";
+test("context usage uses reported request tokens and actual capacity only", () => {
+  assert.equal(contextUsage(lastUsage(750,274,4096)),25);
+  assert.equal(contextUsage(lastUsage(10,20,null)),null);
+  assert.equal(contextUsage(lastUsage(null,20,4096)),null);
+  assert.equal(contextUsage(lastUsage(10,20,0)),null);
+});
+
+import { readLastUsages } from "../src/ui/providers.ts";
+test("last measured context survives reload without a manual limit",()=>{
+  const recorded={"ollama:qwen":lastUsage(750,274,4096)};
+  assert.deepEqual(readLastUsages(JSON.parse(JSON.stringify(recorded))),recorded);
+  assert.equal(contextUsage(readLastUsages({"ollama:qwen":{input:1,output:2,context:"4096"}})["ollama:qwen"]),null);
+});

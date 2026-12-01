@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
+import { LOCAL_DEVICE, localDevice } from "./local-device.mjs";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -108,13 +109,15 @@ function hasFileParent(entryPath) {
   }
   return false;
 }
+if (LOCAL_DEVICE) app.post("/api/device/ollama/:action", (req,res) => localDevice(req,res,PORT));
 app.get("/api/health", (_req,res) => res.json({ok:true, providerConfigured:false}));
 app.get("/api/config", (_req,res) => res.json({
   providerConfigured:false,
   provider:"ollama",
   model:null,
   models:[],
-  bringYourOwnKey:true
+  bringYourOwnKey:true,
+  localDevice:LOCAL_DEVICE
 }));
 app.post("/api/models", async (req,res) => {
   const {provider} = req.body || {};
@@ -285,7 +288,8 @@ app.post("/api/chat", async (req,res) => {
 if (!process.env.VERCEL) {
   app.use(express.static(path.resolve(here,"../dist")));
   app.get("*path", (req,res,next) => req.path.startsWith("/api/") ? next() : res.sendFile(path.resolve(here,"../dist/index.html")));
-  app.listen(PORT,"0.0.0.0",()=>console.log(`Side Hustle Code listening on ${PORT}`));
+  app.listen(PORT,LOCAL_DEVICE?"127.0.0.1":"0.0.0.0",()=>console.log(`Side Hustle Code listening on ${PORT}`));
 }
 
 export default app;
+

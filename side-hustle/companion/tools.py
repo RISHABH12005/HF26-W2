@@ -253,3 +253,39 @@ def compatible(data, action):
     return {"answer": result["choices"][0]["message"]["content"], "model": model, "usage": {
         "inputTokens": result.get("usage", {}).get("prompt_tokens"), "outputTokens": result.get("usage", {}).get("completion_tokens"),
         "costUsd": 0 if local else None}}
+
+
+def ollama_native(data, action):
+    """Only fixed Ollama routes on the user's loopback device; no arbitrary proxy."""
+    base = str(data.get("baseUrl", "http://127.0.0.1:11434")).rstrip("/")
+    u = urlsplit(base)
+    if u.scheme not in {"http", "https"} or u.hostname not in {"localhost", "127.0.0.1", "::1"} or u.path or u.query or u.fragment or u.username or u.password:
+        raise ValueError("Use a loopback Ollama address without credentials or paths.")
+    # Avoid localhost resolving to IPv6 first when Ollama is bound to IPv4.
+    if u.hostname == "localhost":
+        base = f"{u.scheme}://127.0.0.1:{u.port or (443 if u.scheme == 'https' else 80)}"
+    def get(route):
+        return json.loads(fetch_bytes(base + route, local=True, timeout=5)[0])
+    if action == "models":
+        result = get("/api/tags")
+        if not isinstance(result.get("models"), list):
+            raise ValueError("Invalid Ollama model list.")
+        return result
+    model, messages = data.get("model"), data.get("messages")
+    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", model) or not isinstance(messages, list) or len(messages) > 26:
+        raise ValueError("Invalid Ollama chat request.")
+    if any(not isinstance(m, dict) or m.get("role") not in {"system", "user", "assistant"} or not isinstance(m.get("content"), str) or len(m["content"]) > 40000 for m in messages):
+        raise ValueError("Invalid chat messages.")
+    raw, _ = fetch_bytes(base + "/api/chat", local=True, method="POST", timeout=240,
+        headers={"Content-Type": "application/json"}, payload=json.dumps({"model": model, "messages": messages, "stream": False}).encode())
+    result = json.loads(raw)
+    # This is the loaded model's actual runtime context, not an assumed model limit.
+    try:
+        normalize = lambda name: name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+        running = next((item for item in get("/api/ps").get("models", [])
+            if normalize(str(item.get("name") or item.get("model") or "")) == normalize(model)), None)
+        context = running.get("context_length") if running else None
+        result["context_length"] = context if type(context) is int and context > 0 else None
+    except (OSError, ValueError, TypeError, KeyError):
+        result["context_length"] = None
+    return result

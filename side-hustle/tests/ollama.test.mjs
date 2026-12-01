@@ -49,3 +49,21 @@ test("older browsers fall back to legacy permission names and unsupported browse
   assert.equal(await loopbackPermission({query:async({name})=>{if (name==="loopback-network")throw new TypeError();return {state:"granted"};}}),"granted");
   assert.equal(await loopbackPermission({query:async()=>{throw new TypeError();}}),"unknown");
 });
+
+
+import { runtimeContext, deviceRequest, ollamaRuntimeContext } from "../src/ui/ollama.ts";
+test("read actual loaded context and never guess from another model",async()=>{
+  assert.equal(runtimeContext({models:[{name:"qwen:latest",context_length:4096}]},"qwen"),4096);
+  assert.equal(runtimeContext({models:[{name:"qwen:latest",context_length:4096}]},"other"),null);
+  assert.equal(runtimeContext({models:[{name:"qwen:latest",size:4096}]},"qwen"),null);
+  assert.equal(await ollamaRuntimeContext("http://127.0.0.1:11434","qwen",async()=>Response.json({models:[{model:"qwen:latest",context_length:8192}]})),8192);
+});
+test("local device chat goes only to same origin endpoint",async()=>{
+  const result=await deviceRequest("chat",{model:"qwen",messages:[]},async (url,options)=>{
+    assert.equal(url,"/api/device/ollama/chat");
+    assert.equal(options.redirect,"error");
+    assert.equal(options.method,"POST");
+    return Response.json({message:{content:"ok"},prompt_eval_count:3,eval_count:2,context_length:4096});
+  });
+  assert.equal(result.context_length,4096);
+});

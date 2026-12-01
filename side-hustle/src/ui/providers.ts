@@ -63,3 +63,19 @@ export function providerUsage(ledger: UsageLedger, provider: ProviderName, model
   }), emptyModelUsage());
 }
 
+
+
+export type LastUsage = { input: number | null; output: number | null; context: number | null };
+export function lastUsage(input: unknown, output: unknown, context: unknown): LastUsage {
+  return {input:validNumber(input)?input:null,output:validNumber(output)?output:null,context:validNumber(context)&&context>0?context:null};
+}
+export function contextUsage(value: LastUsage | undefined) {
+  return value && value.input !== null && value.output !== null && value.context !== null
+    ? percentage(value.input + value.output, value.context) : null;
+}
+export function readLastUsages(value: unknown): Record<string, LastUsage> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([key, item]) =>
+    key.includes(":") && item && typeof item === "object" && !Array.isArray(item)
+  ).map(([key, item]) => [key, lastUsage(item.input, item.output, item.context)]));
+}

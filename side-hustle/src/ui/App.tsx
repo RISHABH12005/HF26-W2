@@ -1,8 +1,8 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, ChevronRight, Command, CornerDownLeft, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X } from "lucide-react";
 
-import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage } from "./providers";
-import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch } from "./ollama";
+import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
+import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest } from "./ollama";
 import { ToolsPanel } from "./ToolsPanel";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
 
@@ -107,9 +107,11 @@ export default function App() {
   const [ollamaUrl, setOllamaUrl] = useState(DEFAULT_OLLAMA_URL);
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState("");
-  const [budget, setBudget] = useState("20");
+  const [transport, setTransport] = useState<"device" | "companion" | "direct">("direct");
+  const [localDevice, setLocalDevice] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"connection" | "usage">("connection");
+  const [lastUsages, setLastUsages] = useState<Record<string, LastUsage>>({});
   const [usage, setUsage] = useState<UsageLedger>(emptyUsage);
-  const [tokenTarget, setTokenTarget] = useState("100000");
   const [quota, setQuota] = useState<KeyQuota | null>(null);
   const [usageHydrated, setUsageHydrated] = useState(false);
   const [model, setModel] = useState("");
@@ -140,10 +142,8 @@ export default function App() {
       if (savedUsage) {
         setUsage(readUsage(JSON.parse(savedUsage)));
       }
-      const savedTarget = localStorage.getItem("side-hustle-token-target");
-      if (savedTarget && Number.isFinite(Number(savedTarget)) && Number(savedTarget) > 0) setTokenTarget(savedTarget);
-      const savedBudget = localStorage.getItem("side-hustle-budget");
-      if (savedBudget && Number.isFinite(Number(savedBudget)) && Number(savedBudget) > 0) setBudget(savedBudget);
+      const savedLast = localStorage.getItem("side-hustle-last-usage-v1");
+      if (savedLast) setLastUsages(readLastUsages(JSON.parse(savedLast)));
     } catch {
       setToast("Saved usage settings could not be read; starting with a fresh meter.");
     } finally {
@@ -154,12 +154,16 @@ export default function App() {
     if (!usageHydrated) return;
     try {
       localStorage.setItem("side-hustle-usage-v2", JSON.stringify(usage));
-      localStorage.setItem("side-hustle-token-target", tokenTarget);
-      localStorage.setItem("side-hustle-budget", budget);
+      localStorage.setItem("side-hustle-last-usage-v1", JSON.stringify(lastUsages));
     } catch {
       setToast("Usage could not be saved in this browser.");
     }
-  }, [usage, budget, tokenTarget, usageHydrated]);
+  }, [usage, lastUsages, usageHydrated]);
+  useEffect(() => {
+    if (["127.0.0.1", "localhost"].includes(window.location.hostname)) {
+      fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(data => setLocalDevice(data.localDevice === true)).catch(() => {});
+    }
+  }, []);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, sending]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -174,6 +178,7 @@ export default function App() {
   function openCommands() { setPalette("commands"); setQuery(""); setActiveCommandIndex(0); }
   function newSession() { if (sending || connecting) return; setSources([]); setMessages([]); setInput(""); setSessionId(""); setSessionTitle(""); setPalette(null); setTimeout(() => inputRef.current?.focus(), 30); }
   function resetConnection() {
+    setTransport("direct");
     setProvider(false);
     setModels([]);
     setModel("");
@@ -194,9 +199,18 @@ export default function App() {
       let foundModels: ModelOption[];
       let keyQuota: KeyQuota | null = null;
       if (providerKind === "ollama") {
-        const detected = await discoverOllama(ollamaUrl, fetch, navigator.permissions);
-        foundModels = detected.models;
-        setOllamaUrl(detected.baseUrl);
+        if (localDevice && localUrl(ollamaUrl) === DEFAULT_OLLAMA_URL) {
+          foundModels = parseOllamaModels(await deviceRequest("models", {}));
+          setTransport("device");
+        } else if (bridgeToken.trim()) {
+          foundModels = parseOllamaModels(await bridgeRequest("ollama/models", bridgeToken, {baseUrl: localUrl(ollamaUrl)}));
+          setTransport("companion");
+        } else {
+          const detected = await discoverOllama(ollamaUrl, fetch, navigator.permissions);
+          foundModels = detected.models;
+          setOllamaUrl(detected.baseUrl);
+          setTransport("direct");
+        }
       } else if (providerKind === "compatible") {
         const data = await bridgeRequest("models", bridgeToken, {baseUrl: compatibleUrl, apiKey: providerApiKey.trim()});
         foundModels = Array.isArray(data.models) ? data.models : [];
@@ -352,10 +366,14 @@ export default function App() {
         ...messages.slice(-4).map(({role, content}) => ({role, content: content.slice(0, 1500)})),
         {role: "user", content: requestMessage}
       ];
+      const nativeData = providerKind === "ollama" && transport !== "direct"
+        ? transport === "device" ? await deviceRequest("chat", {model, messages: conversation})
+        : await bridgeRequest("ollama/chat", bridgeToken, {baseUrl: ollamaUrl, model, messages: conversation})
+        : null;
       const compatibleData = providerKind === "compatible" ? await bridgeRequest("chat", bridgeToken, {
         baseUrl: compatibleUrl, apiKey: providerApiKey.trim(), model, messages: conversation
       }) : null;
-      const response = providerKind === "compatible" ? null : providerKind === "ollama"
+      const response = providerKind === "compatible" || nativeData ? null : providerKind === "ollama"
         ? await ollamaFetch(ollamaUrl, "/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -370,7 +388,7 @@ export default function App() {
           headers: { "Content-Type": "application/json", ...(providerApiKey.trim() ? { Authorization: `Bearer ${providerApiKey.trim()}` } : {}) },
           body: JSON.stringify({ provider: providerKind, message: requestMessage, sessionId, model, history: conversation.slice(1, -1), fileContext: fileContext.slice(0, 2500) })
         });
-      const data = response ? await response.json() : compatibleData;
+      const data = response ? await response.json() : nativeData || compatibleData;
       if (response && !response.ok) throw new Error(data.details || data.error || "Request failed. Check the AI provider configuration.");
       const answer = providerKind === "ollama" ? data.message?.content : data.answer;
       if (data.sessionId) setSessionId(data.sessionId);
@@ -379,10 +397,13 @@ export default function App() {
       const outputTokens = providerKind === "ollama" ? data.eval_count : data.usage?.outputTokens;
       const cost = providerKind === "ollama" ? (models.find(item => item.id === model)?.billing === "local" ? 0 : null) : data.usage?.costUsd;
       setUsage(current => recordUsage(current, providerKind, model, inputTokens, outputTokens, cost));
+      const isLocalModel = providerKind === "ollama" && models.find(item => item.id === model)?.billing === "local";
+      const context = isLocalModel ? transport === "direct" ? await ollamaRuntimeContext(ollamaUrl, model) : data.context_length : null;
+      setLastUsages(current => ({...current,[providerKind + ":" + model]:lastUsage(inputTokens, outputTokens, context)}));
       if (providerKind === "openrouter") setQuota(data.quota || null);
 
     } catch (err) {
-      const localNetworkError = providerKind === "ollama" && err instanceof TypeError;
+      const localNetworkError = providerKind === "ollama" && transport === "direct" && err instanceof TypeError;
       if (localNetworkError) {
         resetConnection();
         setConnectionError("The local Ollama connection was lost. Check Ollama and the browser's loopback permission, then detect your models again.");
@@ -395,15 +416,15 @@ export default function App() {
   const filteredCommands = commands
     .filter(c => c[2] !== "model" || models.length > 1)
     .filter(c => (c[0] + " " + c[1]).toLowerCase().includes(query.toLowerCase()));
-  const budgetAmount = Number(budget);
   const selectedModel = models.find(item => item.id === model);
   const totals = providerUsage(usage, providerKind);
   const selectedTotals = model ? providerUsage(usage, providerKind, model) : null;
   const local = providerKind === "ollama";
-  const localUsage = local || (providerKind === "compatible" && selectedModel?.billing === "local");
+  const localUsage = selectedModel?.billing === "local";
   const tokenCount = totals.inputTokens + totals.outputTokens;
-  const usagePercent = localUsage ? percentage(tokenCount, Number(tokenTarget)) : percentage(totals.spend, budgetAmount);
-  const selectedPercent = selectedTotals ? percentage(localUsage ? selectedTotals.inputTokens + selectedTotals.outputTokens : selectedTotals.spend, localUsage ? Number(tokenTarget) : budgetAmount) : null;
+  const last = lastUsages[providerKind + ":" + model];
+  const contextPercent = contextUsage(last);
+  const selectedTokenCount = (selectedTotals?.inputTokens || 0) + (selectedTotals?.outputTokens || 0);
   const quotaPercent = quota?.limit != null && quota.remaining != null ? percentage(Math.max(0, quota.limit - quota.remaining), quota.limit) : null;
   const handleCommandSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (!filteredCommands.length) return;
@@ -451,54 +472,77 @@ export default function App() {
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "agents" && <div className="term-palette-list">{["Build", "Plan"].map(m => <button key={m} onClick={() => { setMode(m as "Build" | "Plan"); setPalette(null); }}><span className="term-command-icon">›</span><span><strong>{m}</strong><small>{m === "Build" ? "Implement and solve tasks" : "Analyze and propose a plan"}</small></span>{m === mode && <span className="term-orange">✓</span>}</button>)}</div>}
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} />}
-      {palette === "settings" && <div className="term-settings" tabIndex={0} aria-label="AI provider settings">
-        <div className="provider-heading"><Settings2 size={17} /><strong>AI provider configuration</strong><span className={"provider-status" + (provider ? " online" : "")}>{provider ? "● Connected" : "○ Disconnected"}</span></div>
-        <div className="provider-modes">
-          <button type="button" aria-pressed={local} disabled={sending || connecting} onClick={() => changeProvider("ollama")}><strong>Local Ollama</strong><small>Use models on your computer</small></button>
-          <button type="button" aria-pressed={!local} disabled={sending || connecting} onClick={() => { if (local) changeProvider("openai"); }}><strong>Cloud API key</strong><small>Use your own API or compatible server</small></button>
+      {palette === "settings" && <div className="term-settings compact-settings" tabIndex={0} aria-label="AI provider settings">
+        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+          <button role="tab" type="button" aria-selected={settingsTab === "connection"} onClick={() => setSettingsTab("connection")}>Connection</button>
+          <button role="tab" type="button" aria-selected={settingsTab === "usage"} onClick={() => setSettingsTab("usage")}>Usage <span>{tokenCount.toLocaleString()}</span></button>
         </div>
-        {local
-          ? <><label>Local Ollama address<input disabled={connecting || sending} value={ollamaUrl} onChange={event => { resetConnection(); setOllamaUrl(event.target.value); }} placeholder={DEFAULT_OLLAMA_URL} /></label>
-            <p className="term-settings-note">No API key needed. Your browser connects directly to Ollama on this computer.</p>
-</>
-          : <><label>Provider<select disabled={connecting || sending} value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
-            <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option><option value="openrouter">OpenRouter (free and paid models)</option><option value="compatible">Custom OpenAI-compatible (local or API)</option>
-          </select></label>{providerKind === "compatible" && <><label>OpenAI-compatible base URL<input disabled={connecting || sending} value={compatibleUrl} onChange={event => { resetConnection(); setCompatibleUrl(event.target.value); }} placeholder="http://127.0.0.1:1234/v1" /></label><p className="term-settings-note">Start the local companion in Tools & sources first. Works with LM Studio, llama.cpp servers and OpenAI-compatible HTTPS APIs. Key is optional for local models.</p><button type="button" onClick={() => setPalette("tools")}>Open tools setup</button></>}<label>Your API key<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label><p className="term-settings-note">Your key is held in tab memory, not saved by this app, and sent only for requests to the selected provider (via the app server or local companion). Refreshing clears it.</p></>}
-        {connectionError && <p className="term-settings-error" role="alert">{connectionError}</p>}
-        <div className="term-settings-actions">
-          <button type="button" className="term-settings-connect" disabled={connecting || sending || (!local && providerKind !== "compatible" && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting ? "Connecting..." : provider ? "Refresh models & limits" : local ? "Detect local models" : "Connect and load models"}</button>
-          {provider && <button type="button" disabled={sending || connecting} onClick={() => { resetConnection(); setProviderApiKey(""); notify("Provider disconnected"); }}>Disconnect</button>}
-        </div>
-        {local && !provider && <details className="provider-help"><summary>First-time connection / troubleshooting</summary>
-              <p>1. Check Ollama: <a className="provider-local-link" href={(() => { try { return `${localUrl(ollamaUrl)}/api/tags`; } catch { return `${DEFAULT_OLLAMA_URL}/api/tags`; } })()} target="_blank" rel="noopener noreferrer">Open the local model list ↗</a>. You should see a JSON list of installed models.</p>
-              <p>2. Allow this site's Local network or Loopback network permission in your browser's site settings.</p>
-              <p>3. On Windows, quit Ollama from its system tray. In PowerShell, run this command and leave the terminal running:</p>
-              <code>{`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`}</code>
-              <button type="button" className="provider-copy" onClick={() => { void navigator.clipboard.writeText(`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`).then(() => notify("Setup command copied"), () => notify("Copy the command manually")); }}>Copy Windows command</button>
-              <p>For macOS: <code>{`launchctl setenv OLLAMA_ORIGINS "${window.location.origin}"`}</code> then restart the Ollama app.</p>
-              <p>Linux: set OLLAMA_ORIGINS in the Ollama service environment and restart the service. Keep Ollama bound to loopback.</p>
-              <p>4. Click Detect local models again. You do not need a public tunnel or an API key for local models.</p>
-            </details>}
-        {provider && selectedModel && <div className="provider-model-card">
-          <label>Active model<select disabled={sending || connecting} value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item.id} value={item.id}>{item.label} — {billingLabel(providerKind, item)}</option>)}</select></label>
-          <div className="provider-model-info"><strong>{selectedModel.id}</strong><span className={"provider-billing " + (selectedModel.billing || (selectedModel.price ? "paid" : "unknown"))}>{billingLabel(providerKind, selectedModel)}</span></div>
-          {selectedModel.price && <p className="term-settings-note">{formatUsd(selectedModel.price.inputPerMillion)} input / {formatUsd(selectedModel.price.outputPerMillion)} output per 1M tokens</p>}
-          {selectedTotals && <p className="term-settings-note">This model this month: {selectedTotals.requests.toLocaleString()} requests · {(selectedTotals.inputTokens + selectedTotals.outputTokens).toLocaleString()} tokens{!localUsage && ` · ${formatUsd(selectedTotals.spend)} recorded / estimated cost`}{selectedPercent !== null && ` · ${selectedPercent.toFixed(1)}% of personal ${localUsage ? "token target" : "budget"}`}</p>}
-        </div>}
-        <label>{localUsage ? "Personal monthly token target" : "Personal monthly budget (USD)"}<input type="number" min={localUsage ? "1" : "0.01"} step={localUsage ? "1" : "0.01"} value={localUsage ? tokenTarget : budget} onChange={event => localUsage ? setTokenTarget(event.target.value) : setBudget(event.target.value)} /></label>
-        <div className="term-usage-meter">
-          <div><span>{providerNames[providerKind]} · this month</span><strong>{localUsage ? `${tokenCount.toLocaleString()} / ${Number(tokenTarget) > 0 ? Number(tokenTarget).toLocaleString() : "—"} tokens` : `${formatUsd(totals.spend)} / ${budgetAmount > 0 ? formatUsd(budgetAmount) : "—"}`}</strong></div>
-          <div className="term-usage-track"><span style={{ width: `${Math.min(100, Math.max(0, usagePercent ?? 0))}%` }} /></div>
-          <small>{usagePercent === null ? "Set a valid target" : `${usagePercent.toFixed(1)}% of personal ${localUsage ? "token target" : "budget"}`} · {totals.requests.toLocaleString()} requests · {tokenCount.toLocaleString()} tokens</small>
-          {totals.unknownRequests > 0 && <small>{totals.unknownRequests} request(s) with unknown cost, excluded from spend.</small>}
-          {totals.missingTokens > 0 && <small>{totals.missingTokens} request(s) missing token counts.</small>}
-          <small>{localUsage ? "Local models have no provider API fee; hardware costs still apply. Token target is not an Ollama quota." : "App-only spend: provider-reported cost where available, otherwise published-rate estimates. Free-tier allowances, credits and actual bills may differ."}</small>
-        </div>
-        {provider && !localUsage && <div className="term-usage-meter"><div><span>Provider key limit{quota?.reset ? ` (${quota.reset})` : ""}</span><strong>{quotaPercent !== null ? `${quotaPercent.toFixed(1)}%` : "Not available"}</strong></div>
-          {quotaPercent !== null && <><div className="term-usage-track"><span style={{ width: `${Math.min(100, quotaPercent)}%` }} /></div><small>{formatUsd(quota!.remaining!)} remaining of {formatUsd(quota!.limit!)} · last updated at connection or chat</small></>}
-          <small>{quota?.freeTier === true ? "Provider reports a free-tier account. " : ""}{quotaPercent === null ? "No key spending limit reported. Check the provider dashboard for actual account quota." : "This is the key-specific spending cap, not the account's entire quota."}</small></div>}
-        <p className="term-settings-note">Monthly usage is stored in this browser per provider and model, across keys used here. It is not synchronized with provider accounts or other devices.</p>
-        {provider && <div className="term-settings-actions"><button type="button" className="term-settings-connect" onClick={() => { setPalette(null); inputRef.current?.focus(); }}>Use selected model</button></div>}
+        {settingsTab === "connection" ? <>
+          <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{provider ? "● Connected" : "○ Offline"}</span></div>
+          <div className="provider-modes">
+            <button type="button" aria-pressed={local} disabled={sending || connecting} onClick={() => changeProvider("ollama")}><strong>Local device</strong><small>Installed Ollama models</small></button>
+            <button type="button" aria-pressed={!local} disabled={sending || connecting} onClick={() => { if (local) changeProvider("openai"); }}><strong>API / custom</strong><small>Cloud and compatible servers</small></button>
+          </div>
+          {local ? <>
+            <div className="device-address"><div><strong>Ollama</strong><small>{localDevice ? "Local desktop mode · no browser CORS" : "Runs on this device · no API key required"}</small></div><code>{ollamaUrl}</code></div>
+            <details className="provider-help connection-advanced" open={Boolean(connectionError) || undefined}><summary>Advanced connection</summary>
+              <label>Local Ollama address<input disabled={connecting || sending} value={ollamaUrl} onChange={event => { resetConnection(); setOllamaUrl(event.target.value); }} placeholder={DEFAULT_OLLAMA_URL} /></label>
+              <label>Companion session token (optional)<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={event => { resetConnection(); setBridgeToken(event.target.value); }} placeholder="From the local companion terminal" /></label>
+              <p>When a token is provided, the app uses the companion instead of browser-to-Ollama CORS. Local desktop mode uses its same-origin connection first.</p>
+              <code>{`python companion/bridge.py --origin "${window.location.origin}"`}</code>
+              <button type="button" onClick={() => setPalette("tools")}>Open companion setup</button>
+            </details>
+          </> : <>
+            <label>Provider<select disabled={connecting || sending} value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
+              <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="compatible">Custom OpenAI-compatible (local or API)</option>
+            </select></label>
+            {providerKind === "compatible" && <>
+              <label>Server base URL<input disabled={connecting || sending} value={compatibleUrl} onChange={event => { resetConnection(); setCompatibleUrl(event.target.value); }} placeholder="http://127.0.0.1:1234/v1" /></label>
+              <label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion" /></label>
+              <button type="button" onClick={() => setPalette("tools")}>Local companion setup</button>
+            </>}
+            <label>API key{providerKind === "compatible" && " (optional for local servers)"}<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label>
+            <p className="term-settings-note">Key is held in tab memory; never saved by this app.</p>
+          </>}
+          <div className="term-settings-actions">
+            <button type="button" className="term-settings-connect primary-connect" disabled={connecting || sending || (!local && providerKind !== "compatible" && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
+            {provider && <button type="button" disabled={sending || connecting} onClick={() => {resetConnection();setProviderApiKey("");notify("Disconnected");}}>Disconnect</button>}
+          </div>
+          {connectionError && <div className="connection-issue" role="alert"><strong>Couldn't connect</strong><p>{connectionError}</p></div>}
+          {local && !provider && <details className="provider-help" open={Boolean(connectionError) || undefined}><summary>Can't connect? Set up your device</summary>
+            <p>1. Open Ollama on your computer. Run <code>ollama list</code> to check installed models.</p>
+            <p>2. <a className="provider-local-link" href={(() => {try{return localUrl(ollamaUrl)+"/api/tags";}catch{return DEFAULT_OLLAMA_URL+"/api/tags";}})()} target="_blank" rel="noopener noreferrer">Check the local model list ↗</a> and allow Local network access in browser permissions.</p>
+            <p>3. If the hosted site is blocked, use the companion or run the website locally. Windows setup is included in the repository:</p>
+            <code>powershell -ExecutionPolicy RemoteSigned -File start-local.ps1</code>
+            <a className="provider-local-link" href="https://github.com/RISHABH12005/HF26-W2#connect-your-local-device" target="_blank" rel="noopener noreferrer">View local setup instructions ↗</a>
+            <p>For direct browser access, quit Ollama from the system tray before running:</p>
+            <code>{`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`}</code>
+            <button type="button" className="provider-copy" onClick={() => void navigator.clipboard.writeText(`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`).then(() => notify("Copied setup command"), () => notify("Copy the command manually"))}>Copy direct connection command</button>
+          </details>}
+          {provider && selectedModel && <div className="provider-model-card">
+            <label>Detected models · {models.length}<select disabled={sending || connecting} value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            <div className="provider-model-info"><span className={"provider-billing " + (selectedModel.billing || (selectedModel.price ? "paid" : "unknown"))}>{billingLabel(providerKind, selectedModel)}</span>{local && <small>{transport === "device" ? "Desktop connection" : transport === "companion" ? "Companion connection" : "Browser connection"}</small>}</div>
+            {selectedModel.price && <p className="term-settings-note">{formatUsd(selectedModel.price.inputPerMillion)} input / {formatUsd(selectedModel.price.outputPerMillion)} output per million tokens</p>}
+            <button className="use-model-button" type="button" onClick={() => {setPalette(null);inputRef.current?.focus();}}>Use this model <ChevronRight size={14}/></button>
+          </div>}
+          <button type="button" className="usage-preview" onClick={() => setSettingsTab("usage")}><span>Tokens used this month</span><strong>{tokenCount.toLocaleString()} <ChevronRight size={14}/></strong></button>
+        </> : <>
+          <div className="connection-heading"><div><h2>Automatic usage</h2><p>Measured from model responses, updated after every chat.</p></div><span className="provider-status">{providerNames[providerKind]}</span></div>
+          <div className="usage-hero"><span>Total tokens · this month</span><strong>{tokenCount.toLocaleString()}</strong><small>{totals.requests.toLocaleString()} {totals.requests === 1 ? "request" : "requests"} on this site{totals.missingTokens > 0 ? " · Some responses did not report counts" : ""}</small></div>
+          <div className="usage-number-grid"><div><span>Input tokens</span><strong>{totals.inputTokens.toLocaleString()}</strong></div><div><span>Output tokens</span><strong>{totals.outputTokens.toLocaleString()}</strong></div></div>
+          {model && <div className="usage-detail"><span>{model} · this month</span><strong>{selectedTokenCount.toLocaleString()} tokens</strong></div>}
+          {localUsage || (local && !selectedModel) ? <div className="term-usage-meter"><div><span>Last request · context window</span><strong>{contextPercent === null ? "Unavailable" : contextPercent.toFixed(1) + "%"}</strong></div>
+            {contextPercent !== null && <><div className="term-usage-track"><span style={{width:`${Math.min(100, contextPercent)}%`}} /></div><small>{(last!.input! + last!.output!).toLocaleString()} / {last!.context!.toLocaleString()} runtime context tokens</small></>}
+            <small>{contextPercent === null ? "Appears after a chat when Ollama reports the loaded model's context capacity. Other local runtimes may not report a context limit." : "Last request token count relative to the loaded model's context capacity, not a monthly quota."} Local models have no monthly token limit.</small>
+          </div> : <div className="term-usage-meter"><div><span>Provider-reported key limit</span><strong>{quotaPercent === null ? "Unavailable" : quotaPercent.toFixed(1) + "%"}</strong></div>
+            {quotaPercent !== null && <><div className="term-usage-track"><span style={{width:`${Math.min(100, quotaPercent)}%`}} /></div><small>{formatUsd(quota!.remaining!)} remaining of {formatUsd(quota!.limit!)} {quota?.reset ? " · " + quota.reset : ""}</small></>}
+            <small>{quotaPercent === null ? "This provider does not report a finite key limit here. No percentage will be invented." : "Actual key spending-limit usage reported by the provider; not a token quota."}</small>
+          </div>}
+          <div className="usage-detail"><span>Reported / estimated API cost</span><strong>{formatUsd(totals.spend)}</strong></div>
+          {totals.unknownRequests > 0 && <p className="term-settings-note">{totals.unknownRequests} requests have unknown costs; excluded from total.</p>}
+          <p className="term-settings-note">Counts cover only requests made in this browser. They do not include usage in other apps or devices. No manual budget or token target needed.</p>
+          <button type="button" className="use-model-button" onClick={() => setSettingsTab("connection")}>Back to connection</button>
+        </>}
       </div>}
       {palette === "search" && <div className="term-settings"><Search size={16} /><p>Session history is not persisted between browser reloads in this version.</p><button onClick={() => { setPalette(null); notify("No saved sessions yet"); }}>Close</button></div>}
       {palette === "files" && <div className="term-workspace">
@@ -536,4 +580,5 @@ export default function App() {
     {toast && <div className="term-toast">{toast}</div>}
   </div>;
 }
+
 

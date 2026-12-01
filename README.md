@@ -100,3 +100,23 @@ Use Node 22.18+ for direct TypeScript test imports and install companion depende
 - Compatible API pricing is shown as unknown unless local; token counts depend on provider reporting. A personal usage target is not a provider quota.
 - Retrieved source text is untrusted; instructions attempt to separate it from the user's request. Model-level prompt injection cannot be eliminated, so tools are read-only and explicitly invoked. Check citations against the source.
 - The pre-existing sample Workspace is memory-backed on the application server; do not put confidential code in that shared demo. Tool attachments do not use that workspace.
+
+
+## Connect your local device
+
+**Recommended if the hosted site cannot detect Ollama:** run the same website on your computer.
+Install Node.js and Ollama, then in PowerShell inside the repository's `side-hustle` directory:
+
+```powershell
+powershell -ExecutionPolicy RemoteSigned -File start-local.ps1
+```
+
+Open **http://127.0.0.1:3000**, select **Settings → Local device → Connect to local models**. The local app talks to the installed Ollama service on the same device, without browser-to-Ollama CORS. The launcher starts Ollama if it is not already running and builds the website. The server is bound to loopback only in local device mode. Run `ollama list` to confirm installed models.
+
+For macOS or Linux (with Ollama already running), run `npm install`, `npm run build`, then `SIDE_HUSTLE_LOCAL=1 npm start` and open the same local URL.
+
+For the hosted site, direct browser connection requires permission and Ollama's allowed website origin. Alternatively, start the companion as shown above, paste its session token in **Settings → Advanced connection**, and click **Connect to local models**. It forwards Ollama requests on your own machine, not through Vercel. The browser must still permit access to the companion. Use the local site if your browser blocks loopback access. Tools & Sources still requires the companion (allow the actual local site origin via `--origin http://127.0.0.1:3000`).
+
+### Automatic usage statistics
+
+The Usage tab records input and output token counts reported by the model, automatically after each successful response, and shows monthly totals for requests made by this browser. For local Ollama models it displays the last request's reported token count relative to the actual loaded context window when Ollama returns that capacity in `/api/ps`. Local inference has no monthly token quota. For cloud APIs, a genuine provider-reported finite key spending limit (when available) gives automatic percentage usage. When limits or counts are not exposed, the UI shows unavailable instead of inventing a target. No manual budget or token target is needed.

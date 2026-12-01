@@ -4,7 +4,7 @@ type LocalRequestInit = RequestInit & { targetAddressSpace: "loopback" };
 export const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
 
 /** Do not send requests through the hosting server or follow redirects off loopback. */
-export function ollamaFetch(baseUrl: string, route: "/api/tags" | "/api/chat", init: RequestInit = {}, fetcher = fetch) {
+export function ollamaFetch(baseUrl: string, route: "/api/tags" | "/api/chat" | "/api/ps", init: RequestInit = {}, fetcher = fetch) {
   const options: LocalRequestInit = {
     ...init,
     mode: "cors",
@@ -56,15 +56,43 @@ export async function discoverOllama(value: string, fetcher = fetch, permissions
     let data: unknown;
     try { data = await response.json(); }
     catch { throw new Error("The local server did not return Ollama model data. Check the Ollama address."); }
-    const entries = (data as { models?: unknown } | null)?.models;
-    if (!Array.isArray(entries)) throw new Error("The local server did not return an Ollama model list. Check the Ollama address.");
-    const models = entries.flatMap(entry => {
-      if (!entry || typeof entry !== "object") return [];
-      const name = typeof entry.name === "string" ? entry.name : entry.model;
-      return typeof name === "string" && name.trim() ? [ollamaModel({ ...entry, name })] : [];
-    });
-    if (!models.length) throw new Error("Ollama is reachable, but no models are installed. Run ollama list or ollama pull <model>.");
-    return { baseUrl, models: [...new Map(models.map(model => [model.id, model])).values()] };
+    return {baseUrl, models: parseOllamaModels(data)};
   }
   throw new Error("Could not reach Ollama on localhost, IPv4 or IPv6. Open the local model-list link below. If it works, allow this site's loopback permission and run the setup command to allow this website origin.");
+}
+
+
+export function parseOllamaModels(data: unknown): ModelOption[] {
+  const entries = (data as { models?: unknown } | null)?.models;
+  if (!Array.isArray(entries)) throw new Error("The local server did not return an Ollama model list. Check the Ollama address.");
+  const models = entries.flatMap(entry => {
+    if (!entry || typeof entry !== "object") return [];
+    const name = typeof entry.name === "string" ? entry.name : entry.model;
+    return typeof name === "string" && name.trim() ? [ollamaModel({...entry, name})] : [];
+  });
+  if (!models.length) throw new Error("Ollama is running, but no models are installed. Run ollama list or ollama pull <model>.");
+  return [...new Map(models.map(model => [model.id, model])).values()];
+}
+
+export function runtimeContext(data: unknown, model: string): number | null {
+  const entries = (data as {models?: unknown} | null)?.models;
+  if (!Array.isArray(entries)) return null;
+  const normalize = (name: string) => name.split("/").at(-1)?.includes(":") ? name : name + ":latest";
+  const running = entries.find(item => item && typeof item === "object" && normalize(String(item.name || item.model || "")) === normalize(model));
+  return Number.isInteger(running?.context_length) && running.context_length > 0 ? running.context_length : null;
+}
+export async function ollamaRuntimeContext(baseUrl: string, model: string, fetcher = fetch) {
+  try {
+    const r = await ollamaFetch(baseUrl, "/api/ps", {signal:AbortSignal.timeout(4000)}, fetcher);
+    return r.ok ? runtimeContext(await r.json(), model) : null;
+  } catch { return null; }
+}
+export async function deviceRequest(action: "models" | "chat", body: object, fetcher = fetch) {
+  const r = await fetcher("/api/device/ollama/" + action, {
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(action === "models" ? 8000 : 250000)
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || "Local device connection failed.");
+  return data;
 }

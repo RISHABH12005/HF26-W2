@@ -3,12 +3,12 @@ export const BRIDGE_URL = "http://127.0.0.1:8765";
 const STOP = new Set(["what","does","with","this","that","about","from","have","your","which","give","tell","explain","please","could","would","should","summarize","summary"]);
 const terms = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu) || [])].filter(w => !STOP.has(w));
 
-export async function bridgeRequest(route: "health" | "extract" | "models" | "chat", token: string, body: object, fetcher = fetch) {
-  if (!token.trim()) throw new Error("Start the local companion and paste its session token in Tools.");
+export async function bridgeRequest(route: "health" | "extract" | "models" | "chat" | "ollama/models" | "ollama/chat", token: string, body: object, fetcher = fetch) {
+  if (!token.trim()) throw new Error("Start the local companion and paste its session token in Settings or Tools.");
   const options: RequestInit & { targetAddressSpace: "loopback" } = {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token.trim() },
     body: JSON.stringify(body), credentials: "omit", cache: "no-store", mode: "cors", redirect: "error",
-    targetAddressSpace: "loopback", signal: AbortSignal.timeout(route === "health" ? 8000 : 150000)
+    targetAddressSpace: "loopback", signal: AbortSignal.timeout(route === "health" || route === "ollama/models" ? 12000 : route === "ollama/chat" ? 255000 : 150000)
   };
   let response: Response;
   try { response = await fetcher(BRIDGE_URL + "/" + route, options); }
@@ -55,3 +55,4 @@ export function retrieveSources(sources: Source[], question: string, limit = 9_0
   }
   return {text, labels: [...labels]};
 }
+

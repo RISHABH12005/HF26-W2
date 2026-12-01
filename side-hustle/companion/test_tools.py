@@ -7,7 +7,7 @@ from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer
-from tools import extract, html_text, public_ip, fetch_bytes, github, compatible
+from tools import extract, html_text, public_ip, fetch_bytes, github, compatible, ollama_native
 from bridge import handler
 
 class ToolsTests(unittest.TestCase):
@@ -62,6 +62,25 @@ class ToolsTests(unittest.TestCase):
             result=compatible({"baseUrl":"http://127.0.0.1:1234/v1","apiKey":""},"models")
             self.assertEqual(result["models"][0]["billing"],"local")
             self.assertTrue(mock.call_args.kwargs["local"])
+    def test_native_ollama_chat_and_context(self):
+        def fake(url, **kw):
+            self.assertTrue(kw["local"])
+            if url.endswith("/api/chat"):
+                self.assertEqual(kw["method"],"POST")
+                self.assertFalse(json.loads(kw["payload"])["stream"])
+                return b'{"message":{"content":"ok"},"prompt_eval_count":200,"eval_count":20}', "application/json"
+            if url.endswith("/api/ps"):
+                return b'{"models":[{"name":"demo:7b","context_length":4096}]}', "application/json"
+            return b'{"models":[{"name":"demo:7b"}]}',"application/json"
+        with patch("tools.fetch_bytes",side_effect=fake) as mock:
+            result = ollama_native({"baseUrl":"http://127.0.0.1:11434","model":"demo:7b","messages":[{"role":"user","content":"hi"}]},"chat")
+            self.assertEqual(result["context_length"],4096)
+            self.assertEqual(result["prompt_eval_count"],200)
+            self.assertEqual(ollama_native({"baseUrl":"http://127.0.0.1:11434"},"models")["models"][0]["name"],"demo:7b")
+            count=mock.call_count
+            with self.assertRaises(ValueError):
+                ollama_native({"baseUrl":"https://example.com"},"models")
+            self.assertEqual(mock.call_count,count)
     def test_bridge_auth_and_extract(self):
         server=ThreadingHTTPServer(("127.0.0.1",0),handler({"https://example.com"},"secret"))
         thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
@@ -81,3 +100,4 @@ class ToolsTests(unittest.TestCase):
             server.shutdown(); server.server_close(); thread.join()
 if __name__ == "__main__":
     unittest.main()
+

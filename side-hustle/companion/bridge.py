@@ -6,7 +6,7 @@ import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from tools import extract, compatible
+from tools import extract, compatible, ollama_native
 
 MAX_BODY = 14_000_000
 
@@ -45,7 +45,7 @@ def handler(origins, token):
                 return self.reply(403, {"error": "Companion token or browser origin rejected."})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(415, {"error": "JSON required."})
-            if self.path not in {"/health", "/extract", "/models", "/chat"}:
+            if self.path not in {"/health", "/extract", "/models", "/chat", "/ollama/models", "/ollama/chat"}:
                 return self.reply(404, {"error": "Unknown tool."})
             if not slots.acquire(blocking=False):
                 return self.reply(429, {"error": "Companion busy. Try again shortly."})
@@ -61,6 +61,8 @@ def handler(origins, token):
                     result = {"ok": True}
                 elif self.path == "/extract":
                     result = extract(data)
+                elif self.path.startswith("/ollama/"):
+                    result = ollama_native(data, self.path.rsplit("/", 1)[-1])
                 else:
                     result = compatible(data, self.path[1:])
                 self.reply(200, result)
@@ -84,7 +86,7 @@ def main():
     token = secrets.token_urlsafe(32)
     server = ThreadingHTTPServer(("127.0.0.1", 8765), handler(origins, token))
     print("Side Hustle local companion: http://127.0.0.1:8765", flush=True)
-    print("Paste this session token into the website's Tools panel:", token, flush=True)
+    print("Paste this session token into the website's Settings or Tools panel:", token, flush=True)
     print("Keep this terminal open. Ctrl+C stops the companion.", flush=True)
     try:
         server.serve_forever()
@@ -95,3 +97,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
