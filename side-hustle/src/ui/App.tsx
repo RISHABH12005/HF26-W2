@@ -1,22 +1,16 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, ChevronRight, Command, CornerDownLeft, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronRight, Command, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X } from "lucide-react";
 
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest } from "./ollama";
 import { ToolsPanel } from "./ToolsPanel";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
 
-type Message = { role: "user" | "assistant"; content: string; model?: string; sources?: string[] };
+import { commands, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
+import { readHistory, saveSession, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
+import { SlashMenu } from "./SlashMenu";
 type WorkspaceFile = { path: string; content: string };
 type WorkspaceNode = { name: string; path: string; kind: "file" | "folder"; children?: WorkspaceNode[] };
-const commands = [
-  ["New session", "Start a fresh conversation", "new"],
-  ["Switch model", "Choose an AI model", "model"],
-  ["Switch agent", "Build or plan mode", "agent"],
-  ["Open settings", "Provider and model configuration", "settings"],
-  ["Search sessions", "Find a previous session", "search"],
-  ["Show workspace files", "Browse available files", "files"],
-];
 function buildWorkspaceTree(files: WorkspaceFile[], folderPaths: string[]): WorkspaceNode[] {
   const roots: WorkspaceNode[] = [];
   const folders = new Map<string, WorkspaceNode>();
@@ -100,6 +94,13 @@ export default function App() {
   const [sources, setSources] = useState<Source[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [history, setHistory] = useState<ChatSession[]>([]);
+  const [historyId, setHistoryId] = useState("");
+  const [historyHydrated, setHistoryHydrated] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [deleteHistoryId, setDeleteHistoryId] = useState("");
   const [sending, setSending] = useState(false);
   const [provider, setProvider] = useState(false);
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
@@ -129,13 +130,31 @@ export default function App() {
   const [fileError, setFileError] = useState("");
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
-  const [palette, setPalette] = useState<"commands" | "models" | "agents" | "settings" | "search" | "files" | "tools" | null>(null);
+  const [palette, setPalette] = useState<"commands" | "models" | "agents" | "settings" | "search" | "files" | "tools" | "help" | null>(null);
   const [query, setQuery] = useState("");
   const [activeCommandIndex, setActiveCommandIndex] = useState(0);
   const [toast, setToast] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  const slashOpen = !slashDismissed && isSlashInput(input) && !palette;
+  const matchingSlash = slashMatches(input);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(HISTORY_KEY);
+      if (saved) setHistory(readHistory(JSON.parse(saved)));
+    } catch { setToast("Chat history could not be read."); }
+    finally { setHistoryHydrated(true); }
+  }, []);
+  useEffect(() => {
+    if (!historyHydrated || !historyId || !messages.length) return;
+    setHistory(current => saveSession(current, {id:historyId,title:sessionTitle || "Untitled chat",updatedAt:Date.now(),messages}));
+  }, [historyHydrated, historyId, messages, sessionTitle]);
+  useEffect(() => {
+    if (!historyHydrated) return;
+    try { localStorage.setItem(HISTORY_KEY,JSON.stringify(history)); }
+    catch { setToast("Chat history could not be saved in this browser."); }
+  }, [history,historyHydrated]);
   useEffect(() => {
     try {
       const savedUsage = localStorage.getItem("side-hustle-usage-v2");
@@ -167,16 +186,36 @@ export default function App() {
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, sending]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCommands(); }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") { e.preventDefault(); newSession(); }
-      if (e.key === "Escape") setPalette(null);
+      if (e.isComposing || e.defaultPrevented) return;
+      const shortcut = shortcutCommand(e);
+      if (shortcut) { e.preventDefault(); if (!e.repeat) runCommand(shortcut.id); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); if (!e.repeat) openCommands(); }
+      if (e.key === "Escape") { setPalette(null); setSlashDismissed(true); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
   function notify(s: string) { setToast(s); window.setTimeout(() => setToast(""), 2400); }
   function openCommands() { setPalette("commands"); setQuery(""); setActiveCommandIndex(0); }
-  function newSession() { if (sending || connecting) return; setSources([]); setMessages([]); setInput(""); setSessionId(""); setSessionTitle(""); setPalette(null); setTimeout(() => inputRef.current?.focus(), 30); }
+  function newSession() {
+    if (sending || connecting) { notify("Wait for the current request to finish."); return; }
+    setSources([]); setMessages([]); setInput(""); setSessionId(""); setHistoryId(""); setSessionTitle(""); setPalette(null); setSlashDismissed(false);
+    setTimeout(() => inputRef.current?.focus(), 30);
+  }
+  function restoreSession(session: ChatSession) {
+    if (sending || connecting) { notify("Wait for the current request to finish."); return; }
+    setSources([]); setMessages(session.messages); setHistoryId(session.id); setSessionTitle(session.title); setSessionId(""); setInput(""); setPalette(null);
+    setSlashDismissed(false); setTimeout(()=>inputRef.current?.focus(),30);
+  }
+  function removeSession(id: string) {
+    if (id === historyId && (sending || connecting)) { notify("Wait for the current request to finish."); return; }
+    setHistory(current=>current.filter(s=>s.id!==id));
+    setDeleteHistoryId("");
+    if (id===historyId) newSession();
+    notify("Chat removed from browser history.");
+  }
+  function changeInput(value: string) { setInput(value); setSlashIndex(0); setSlashDismissed(false); }
+  function chooseSlash(command: AppCommand) { setInput(""); setSlashIndex(0); setSlashDismissed(false); runCommand(command.id); }
   function resetConnection() {
     setTransport("direct");
     setProvider(false);
@@ -240,15 +279,26 @@ export default function App() {
     }
   }
   function handleComposerKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Tab") {
-      event.preventDefault();
-      setPalette("agents");
-      return;
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (slashOpen) {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setSlashDismissed(true); return; }
+      if (matchingSlash.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault(); setSlashIndex(i=>(i+(event.key==="ArrowDown" ? 1 : matchingSlash.length-1))%matchingSlash.length); return;
+      }
+      if (event.key === "Tab" && !event.shiftKey && matchingSlash.length) {
+        event.preventDefault(); changeInput(matchingSlash[slashIndex]?.slash || matchingSlash[0].slash); return;
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        if (matchingSlash.length) chooseSlash(matchingSlash[slashIndex] || matchingSlash[0]);
+        else notify("No matching command. Press Esc to send as text.");
+        return;
+      }
     }
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void send();
+    if (event.key === "Tab" && !event.shiftKey) {
+      event.preventDefault(); setPalette("agents"); return;
     }
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
   }
   async function loadWorkspace() {
     setLoadingFiles(true);
@@ -271,7 +321,20 @@ export default function App() {
     setQuery("");
     void loadWorkspace();
   }
-  function runCommand(id: string) { setPalette(null); setQuery(""); if (id === "new") newSession(); else if (id === "model" && models.length > 1) setPalette("models"); else if (id === "agent") setPalette("agents"); else if (id === "settings") setPalette("settings"); else if (id === "search") setPalette("search"); else if (id === "files") openFiles(); }
+  function runCommand(id: CommandId) {
+    if ((id==="new" || id==="model" || id==="tools") && (sending || connecting)) { notify("Wait for the current request to finish."); return; }
+    setQuery("");
+    setSlashDismissed(true);
+    switch (id) {
+      case "new": newSession(); break;
+      case "model": if (models.length) setPalette("models"); else {setSettingsTab("connection");setPalette("settings");notify("Connect a provider to choose a model.");} break;
+      case "settings": setPalette("settings"); break;
+      case "history": setHistoryQuery(""); setDeleteHistoryId(""); setPalette("search"); break;
+      case "workspace": openFiles(); break;
+      case "tools": setPalette("tools"); break;
+      case "help": setPalette("help"); break;
+    }
+  }
   function selectWorkspaceFile(path: string) {
     const file = workspaceFiles.find(entry => entry.path === path);
     if (!file) return;
@@ -350,8 +413,14 @@ export default function App() {
   const workspaceTree = buildWorkspaceTree(workspaceFiles, workspaceFolders);
   async function send(value?: string) {
     const text = (value ?? input).trim(); if (!text || sending || connecting) return;
+    if (slashOpen) {
+      const match = matchingSlash[slashIndex] || matchingSlash[0];
+      if (match) chooseSlash(match); else notify("No matching command. Press Esc to send as text.");
+      return;
+    }
     if (!provider || !model) { setPalette("settings"); return; }
-    setInput(""); const next = [...messages, { role: "user" as const, content: text }]; setMessages(next); setSending(true);
+    if (!historyId) setHistoryId(crypto.randomUUID());
+    setInput(""); setSlashDismissed(false); const next = [...messages, { role: "user" as const, content: text }]; setMessages(next); setSending(true);
     if (!sessionTitle) setSessionTitle(text.length > 48 ? text.slice(0, 48) + "…" : text);
     try {
       if (!provider || !model) throw new Error("Connect a provider and select a model in Settings before sending a message.");
@@ -413,9 +482,9 @@ export default function App() {
     }
     finally { setSending(false); inputRef.current?.focus(); }
   }
-  const filteredCommands = commands
-    .filter(c => c[2] !== "model" || models.length > 1)
-    .filter(c => (c[0] + " " + c[1]).toLowerCase().includes(query.toLowerCase()));
+  const filteredCommands = filterCommands(query);
+  const filteredHistory = searchHistory(history, historyQuery);
+  const slashMenu = slashOpen && <SlashMenu matches={matchingSlash} activeIndex={slashIndex} choose={chooseSlash} highlight={setSlashIndex} />;
   const selectedModel = models.find(item => item.id === model);
   const totals = providerUsage(usage, providerKind);
   const selectedTotals = model ? providerUsage(usage, providerKind, model) : null;
@@ -436,7 +505,7 @@ export default function App() {
       setActiveCommandIndex(index => (index - 1 + filteredCommands.length) % filteredCommands.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      runCommand(filteredCommands[activeCommandIndex]?.[2] || filteredCommands[0][2]);
+      runCommand(filteredCommands[activeCommandIndex]?.id || filteredCommands[0].id);
     }
   };
   return <div className="terminal-app">
@@ -457,18 +526,18 @@ export default function App() {
         <div className="term-welcome-badge"><span /> YOUR TOOL-POWERED AI WORKSPACE</div>
         <div className="term-logo">Side Hustle <span>Code</span></div>
         <div className="term-subtitle">Connect your model. Give it real-world information.</div>
-        <form className="term-welcome-input" onSubmit={e => { e.preventDefault(); void send(); }}><textarea ref={inputRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything about your sources or code…" rows={3} /><div className="term-input-bottom"><span><span className="term-agent-dot" /> {mode}{model && <><span className="term-muted"> · </span>{model}</>}</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form>
-        <div className="term-hint"><button className="source-tools-trigger" onClick={() => setPalette("tools")}>+ Add website, PDF, image or GitHub source</button></div><div className="term-hint"><kbd>Enter</kbd> send <span className="term-hint-sep">·</span> <kbd>Tab</kbd> agents <span className="term-hint-sep">·</span> <kbd>Ctrl K</kbd> commands</div>
+        <form className="term-welcome-input" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={3} /><div className="term-input-bottom"><span><span className="term-agent-dot" /> {mode}{model && <><span className="term-muted"> · </span>{model}</>}</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form>
+        <div className="term-hint"><button className="source-tools-trigger" onClick={() => setPalette("tools")}>+ Add website, PDF, image or GitHub source</button></div><div className="term-hint"><kbd>Enter</kbd> send <span className="term-hint-sep">·</span> <kbd>Tab</kbd> agents <span className="term-hint-sep">·</span> <kbd>/</kbd> commands <span className="term-hint-sep">·</span> <kbd>Alt+7</kbd> help</div>
         {!provider && <div className="term-provider-note">AI provider not configured <button onClick={() => setPalette("settings")}>Configure <span>→</span></button></div>}
       </section> : <section className="term-conversation"><div className="term-conversation-head"><span><MessageSquare size={13} /> {sessionTitle || "New session"}</span><button onClick={openCommands}><Command size={13} /> Commands</button></div>
         {messages.map((m, i) => <article key={i} className={"term-message " + m.role}><div className="term-message-label">{m.role === "user" ? "› you" : "◆ assistant"} {m.role === "assistant" && m.model && <span>{m.model}</span>}</div><div className="term-message-body">{m.content.split("\n").map((line, n) => <p key={n}>{line || "\u00a0"}</p>)}</div>{m.sources && m.sources.length > 0 && <div className="source-used"><strong>Sources supplied</strong>{m.sources.map(source => <small key={source}>{source}</small>)}</div>}{m.role === "assistant" && <button className="term-copy" onClick={() => { void navigator.clipboard?.writeText(m.content); notify("Copied response"); }}><FileText size={12} /> Copy</button>}</article>)}
         {sending && <div className="term-thinking"><LoaderCircle size={13} className="term-spin" /> Thinking...</div>}<div ref={endRef} />
       </section>}
     </main>
-    {messages.length > 0 && <footer className="term-footer"><form className="term-composer" onSubmit={e => { e.preventDefault(); void send(); }}><textarea ref={inputRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything..." rows={2} /><div className="term-input-bottom"><button type="button" className="term-mode" onClick={() => setMode(v => v === "Build" ? "Plan" : "Build")}><span className="term-agent-dot" /> {mode} <ChevronDown size={11} /></button>{models.length > 1 ? <button type="button" className="term-model" title={model} onClick={() => setPalette("models")}>{model} <ChevronDown size={11} /></button> : model && <span className="term-model-label" title={model}>{model}</span>}<span className="term-footer-spacer" /><span className="term-enter-hint"><kbd>Enter</kbd> send</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form><div className="term-footer-meta"><span><GitBranch size={11} /> main</span><span>{provider ? "● Connected" : "○ Not connected"}</span><button onClick={openCommands}><Command size={11} /> Commands</button></div></footer>}
+    {messages.length > 0 && <footer className="term-footer"><form className="term-composer" onSubmit={e => { e.preventDefault(); void send(); }}>{slashMenu}<textarea ref={inputRef} value={input} onChange={e => changeInput(e.target.value)} onKeyDown={handleComposerKeyDown} placeholder="Ask anything, or type / for commands…" rows={2} /><div className="term-input-bottom"><button type="button" className="term-mode" onClick={() => setMode(v => v === "Build" ? "Plan" : "Build")}><span className="term-agent-dot" /> {mode} <ChevronDown size={11} /></button>{models.length > 1 ? <button type="button" className="term-model" title={model} onClick={() => setPalette("models")}>{model} <ChevronDown size={11} /></button> : model && <span className="term-model-label" title={model}>{model}</span>}<span className="term-footer-spacer" /><span className="term-enter-hint"><kbd>Enter</kbd> send</span><button type="submit" disabled={!input.trim() || sending} aria-label="Send"><ArrowUp size={14} /></button></div></form><div className="term-footer-meta"><span><GitBranch size={11} /> main</span><span>{provider ? "● Connected" : "○ Not connected"}</span><button onClick={openCommands}><Command size={11} /> Commands</button></div></footer>}
     {palette && <div className="term-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
-      <div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "agents" ? "Select agent" : palette === "settings" ? "Settings" : palette === "tools" ? "Tools & sources" : palette === "search" ? "Search sessions" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>
-      {palette === "commands" && <><div className="term-palette-search"><Search size={13} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Type a command..." /></div><div className="term-palette-list">{filteredCommands.map((c, index) => <button key={c[2]} className={index === activeCommandIndex ? "selected" : ""} onMouseEnter={() => setActiveCommandIndex(index)} onClick={() => runCommand(c[2])}><span className="term-command-icon">{c[2] === "new" ? "+" : c[2] === "model" ? "◇" : c[2] === "settings" ? "⚙" : "›"}</span><span><strong>{c[0]}</strong><small>{c[1]}</small></span><CornerDownLeft size={12} /></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
+      <div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "agents" ? "Select agent" : palette === "settings" ? "Settings" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>
+      {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "agents" && <div className="term-palette-list">{["Build", "Plan"].map(m => <button key={m} onClick={() => { setMode(m as "Build" | "Plan"); setPalette(null); }}><span className="term-command-icon">›</span><span><strong>{m}</strong><small>{m === "Build" ? "Implement and solve tasks" : "Analyze and propose a plan"}</small></span>{m === mode && <span className="term-orange">✓</span>}</button>)}</div>}
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} />}
@@ -544,7 +613,26 @@ export default function App() {
           <button type="button" className="use-model-button" onClick={() => setSettingsTab("connection")}>Back to connection</button>
         </>}
       </div>}
-      {palette === "search" && <div className="term-settings"><Search size={16} /><p>Session history is not persisted between browser reloads in this version.</p><button onClick={() => { setPalette(null); notify("No saved sessions yet"); }}>Close</button></div>}
+      {palette === "search" && <div className="history-panel">
+        <div className="term-palette-search"><Search size={16}/><input autoFocus value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder="Search saved chats..." aria-label="Search chat history"/></div>
+        <p className="history-note">Saved on this browser only. Up to 40 recent chats, last 100 messages each, within storage limits. API keys and raw attachments are not saved as settings; text in chat is saved. Reopened chats do not restore attached sources.</p>
+        <div className="history-list">{filteredHistory.length ? filteredHistory.map(session=><div className="history-row" key={session.id}>
+          <button className="history-open" disabled={sending || connecting} onClick={()=>restoreSession(session)}><MessageSquare size={17}/><span><strong>{session.title}</strong><small>{new Date(session.updatedAt).toLocaleString()} · {session.messages.length} messages</small></span><ChevronRight size={16}/></button>
+          {deleteHistoryId===session.id ? <div className="history-delete-confirm"><span>Remove this chat?</span><button type="button" onClick={()=>removeSession(session.id)}>Remove</button><button type="button" onClick={()=>setDeleteHistoryId("")}>Cancel</button></div> : <button className="history-delete" type="button" disabled={sending || connecting} onClick={()=>setDeleteHistoryId(session.id)} aria-label={"Remove "+session.title} title="Remove from history"><X size={16}/></button>}
+        </div>) : <p className="term-palette-empty">{history.length ? "No matching chats." : "No saved chats yet. Start a conversation to build your history."}</p>}</div>
+      </div>}
+      {palette === "help" && <div className="help-panel">
+        <p>Type <kbd>/</kbd> in the chat box to see all commands. Choose with the arrow keys or click a command. Shortcuts work while the website is focused.</p>
+        <div className="help-command-list">{commands.map(c=><div key={c.id} className="help-command"><span><strong>{c.title}</strong><small>{c.description}</small></span><code>{c.slash}</code><kbd>{c.shortcut}</kbd></div>)}</div>
+        <h3>Chat controls</h3><div className="help-command-list">
+          <div className="help-command"><span>Open command menu</span><kbd>Ctrl+K / ⌘+K</kbd></div>
+          <div className="help-command"><span>Send message / select command</span><kbd>Enter</kbd></div>
+          <div className="help-command"><span>New line</span><kbd>Shift+Enter</kbd></div>
+          <div className="help-command"><span>Build / Plan agent picker</span><kbd>Tab</kbd></div>
+          <div className="help-command"><span>Navigate commands</span><kbd>↑ / ↓</kbd></div>
+          <div className="help-command"><span>Close menu / dismiss suggestions</span><kbd>Esc</kbd></div>
+        </div><p>On Mac use Option instead of Alt. Some operating-system or browser shortcuts may take priority; slash commands also work without a keyboard shortcut.</p>
+      </div>}
       {palette === "files" && <div className="term-workspace">
         <div className="term-workspace-toolbar">
           <div><Terminal size={13} /><span>Workspace</span></div>
@@ -580,6 +668,7 @@ export default function App() {
     {toast && <div className="term-toast">{toast}</div>}
   </div>;
 }
+
 
 
 

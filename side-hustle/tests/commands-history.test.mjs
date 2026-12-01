@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {commands,slashMatches,isSlashInput,filterCommands,shortcutCommand} from "../src/ui/commands.ts";
+import {readHistory,saveSession,searchHistory} from "../src/ui/history.ts";
+
+test("exactly seven unique commands share menu, slash, and shortcut mappings",()=>{
+  assert.deepEqual(commands.map(c=>c.id),["new","model","settings","history","workspace","tools","help"]);
+  assert.equal(new Set(commands.map(c=>c.shortcut)).size,7);
+  assert.equal(slashMatches("/").length,7);
+  assert.deepEqual(slashMatches("/h").map(c=>c.id),["history","help"]);
+  assert.equal(slashMatches("/HELP")[0].id,"help");
+  assert.equal(filterCommands("Alt+6")[0].id,"tools");
+  assert.equal(filterCommands("/workspace")[0].id,"workspace");
+  assert.equal(isSlashInput("/usr/bin"),false);
+  assert.equal(isSlashInput("explain /help"),false);
+  for (const c of commands) assert.equal(shortcutCommand({altKey:true,ctrlKey:false,metaKey:false,shiftKey:false,code:c.code}).id,c.id);
+  assert.equal(shortcutCommand({altKey:true,ctrlKey:true,metaKey:false,shiftKey:false,code:"Digit7"}),undefined);
+});
+test("history retains and updates a session without saving settings or attachment contents",()=>{
+  const base={id:"one",title:"First chat",updatedAt:1,messages:[{role:"user",content:"test question"}],apiKey:"must not persist",sourceText:"raw source"};
+  let history=saveSession([],base);
+  assert.equal(history.length,1);
+  assert.equal("apiKey" in history[0],false);
+  assert.equal("sourceText" in history[0],false);
+  history=saveSession(history,{...base,updatedAt:2,messages:[...base.messages,{role:"assistant",content:"test answer"}]});
+  assert.equal(history.length,1);
+  assert.equal(history[0].messages.length,2);
+  assert.equal(searchHistory(history,"ANSWER").length,1);
+  assert.deepEqual(readHistory(JSON.parse(JSON.stringify(history))),history);
+});
+test("history skips malformed records and bounds saved messages and sessions",()=>{
+  const input=Array.from({length:52},(_,i)=>({id:String(i),title:"Chat",updatedAt:i,messages:[{role:"user",content:"hello"}]}));
+  assert.equal(readHistory(input).length,40);
+  assert.equal(readHistory(input)[0].id,"51");
+  assert.deepEqual(readHistory([null,{}, {id:"bad",title:"x",updatedAt:1,messages:[{role:"system",content:"private"}]}]),[]);
+  const session={id:"big",title:"Large",updatedAt:100,messages:Array.from({length:101},(_,i)=>({role:"user",content:String(i)}))};
+  assert.equal(readHistory([session])[0].messages.length,100);
+  assert.equal(readHistory([session])[0].messages[0].content,"1");
+});
