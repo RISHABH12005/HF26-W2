@@ -10,10 +10,10 @@ const require=createRequire(import.meta.url);
 const bundle=buildSync({entryPoints:[fileURLToPath(new URL("../src/ui/ConversationScreen.tsx",import.meta.url))],bundle:true,write:false,format:"cjs",platform:"node",jsx:"automatic",external:["react","react-dom","lucide-react"]});
 const mod={exports:{}};
 new Function("require","module","exports",bundle.outputFiles[0].text)(require,mod,mod.exports);
-const {MessageCard,ChatComposer,ConversationScreen}=mod.exports;
+const {MessageCard,ChatComposer,ConversationScreen,normalizeChatTitle}=mod.exports;
 const copy=async()=>true;
 function props(overrides={}){
-  return {input:"",inputRef:{current:null},onChange(){},onKeyDown(){},onSend(){},onCommands(){},onInterrupt(){},sending:false,busy:false,generationStatus:"",slashMenu:null,messages:[],title:"Test chat",stopping:false,onCopy:copy,onNew(){},onHistory(){},...overrides};
+  return {input:"",inputRef:{current:null},onChange(){},onKeyDown(){},onSend(){},onCommands(){},onInterrupt(){},sending:false,busy:false,generationStatus:"",slashMenu:null,messages:[],title:"Test chat",stopping:false,onCopy:copy,onNew(){},onHistory(){},onRename(){},...overrides};
 }
 function elements(node){
   if(Array.isArray(node))return node.flatMap(elements);
@@ -46,6 +46,7 @@ test("user message stays literal, and chat screen has direct session and history
   assert.match(html,/aria-label="New session"/);
   assert.match(html,/aria-label="Chat history"/);
   assert.match(html,/aria-label="Commands"/);
+  assert.match(html,/aria-label="Rename conversation: Test chat"/);
   assert.doesNotMatch(html,/Agent mode|GitBranch|term-footer-meta/);
 });
 test("composer has only command and send controls and preserves draft",()=>{
@@ -74,4 +75,21 @@ test("removed agent picker has no dialog, keyboard shortcut or hidden plan promp
   assert.doesNotMatch(app,/Select agent|setPalette\("agents"\)|Plan mode:|Build \/ Plan agent picker/);
   assert.match(app,/event\.key === "Tab" && !event\.shiftKey && matchingSlash\.length/);
   assert.match(app,/case "model": if \(models\.length\) setPalette\("models"\)/);
+});
+
+test("desktop hides header actions, user label and composer toolbar while mobile retains controls",()=>{
+  const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
+  assert.match(css,/@media\(min-width:651px\)\{\s*\.chat-header-actions,\.chat-message\.user \.chat-message-heading,\.chat-footer \.welcome-controls\{display:none\}/);
+  assert.match(css,/\.chat-footer \.chat-composer textarea\{min-height:96px/);
+});
+test("chat title rename validates the name and uses persisted session title state",()=>{
+  assert.equal(normalizeChatTitle("  My  new   chat  "),"My new chat");
+  assert.equal(normalizeChatTitle("   "),"");
+  assert.equal(normalizeChatTitle("a".repeat(150)).length,120);
+  const source=readFileSync(new URL("../src/ui/ConversationScreen.tsx",import.meta.url),"utf8");
+  const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+  assert.match(source,/onDoubleClick=\{begin\}/);
+  assert.match(source,/finish\(event.key==="Enter",true\)/);
+  assert.match(app,/title=\{sessionTitle\} onRename=\{setSessionTitle\}/);
+  assert.match(app,/title:sessionTitle\|\|"Untitled chat"/);
 });

@@ -57,12 +57,48 @@ export function MessageCard({message,onCopy}:{message:Message;onCopy:CopyAction}
   </article>;
 }
 
+export function normalizeChatTitle(value:string):string {
+  return value.trim().replace(/\s+/g," ").slice(0,120);
+}
+
+export function ChatTitle({title,onRename}:{title:string;onRename:(value:string)=>void}) {
+  const [editing,setEditing]=useState(false);
+  const [draft,setDraft]=useState("");
+  const field=useRef<HTMLInputElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  const restoreFocus=useRef(false);
+  useEffect(()=>{
+    if(editing) {field.current?.focus();field.current?.select();}
+    else if(restoreFocus.current){restoreFocus.current=false;trigger.current?.focus();}
+  },[editing]);
+  function begin(){
+    if(editing)return;
+    setDraft(title||"New session");setEditing(true);
+  }
+  function finish(save:boolean,focus:boolean){
+    const next=normalizeChatTitle(draft);
+    if(save&&next&&next!==title)onRename(next);
+    restoreFocus.current=focus;setEditing(false);
+  }
+  return <div className="chat-title">
+    <MessageSquare size={16} aria-hidden="true"/>
+    {editing?<input ref={field} className="chat-title-input" data-chat-title-edit aria-label="Rename conversation" maxLength={120} value={draft}
+      onChange={event=>setDraft(event.target.value)} onBlur={()=>finish(false,false)}
+      onKeyDown={event=>{
+        if(event.nativeEvent.isComposing)return;
+        if(event.key==="Enter"||event.key==="Escape"){event.preventDefault();event.stopPropagation();finish(event.key==="Enter",true);}
+      }}/>:
+      <h1><button type="button" ref={trigger} className="chat-title-trigger" title="Double-click to rename" aria-label={"Rename conversation: "+(title||"New session")}
+        onDoubleClick={begin} onClick={event=>{if(event.detail===0)begin();}} onKeyDown={event=>{if(event.key==="F2"){event.preventDefault();begin();}}}>{title||"New session"}</button></h1>}
+  </div>;
+}
+
 type ConversationProps=ComposerProps&{
   messages:readonly Message[]; title:string; stopping:boolean;
-  onCopy:CopyAction; onNew:()=>void; onHistory:()=>void;
+  onCopy:CopyAction; onNew:()=>void; onHistory:()=>void; onRename:(title:string)=>void;
 };
 export function ConversationScreen(props:ConversationProps) {
-  const {messages,title,stopping,sending,generationStatus,onCopy,onNew,onHistory,onCommands,busy}=props;
+  const {messages,title,stopping,sending,generationStatus,onCopy,onNew,onHistory,onRename,onCommands,busy}=props;
   const scroll=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
   const [showLatest,setShowLatest]=useState(false);
@@ -73,7 +109,7 @@ export function ConversationScreen(props:ConversationProps) {
   useEffect(()=>{if(follow.current||messages.at(-1)?.role==="user"&&sending)jumpToLatest();},[messages,sending,generationStatus]);
   return <section className="term-conversation chat-redesigned" aria-label="Conversation">
     <header className="chat-header">
-      <div className="chat-title"><MessageSquare size={16}/><h1 title={title}>{title||"New session"}</h1></div>
+      <ChatTitle title={title} onRename={onRename}/>
       <div className="chat-header-actions"><button type="button" className="chat-icon-button" onClick={onNew} disabled={busy} aria-label="New session" title="New session"><Plus size={17}/></button><button type="button" className="chat-icon-button" onClick={onHistory} aria-label="Chat history" title="Chat history"><History size={17}/></button><button type="button" className="chat-icon-button" onClick={onCommands} aria-label="Commands" title="Commands"><Command size={17}/></button></div>
     </header>
     <div className="chat-scroll" ref={scroll} onScroll={event=>{const el=event.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<80;setShowLatest(!follow.current);}}>
