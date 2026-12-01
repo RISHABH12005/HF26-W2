@@ -1,3 +1,4 @@
+import { fileKind, MAX_IMPORT_BYTES, MAX_TEXT_BYTES, type WorkspaceFile } from "./workspace-files.ts";
 import { type ChatSession, type Message } from "./history.ts";
 import { type Source } from "./tools.ts";
 import { type ProviderName, type UsageLedger, type LastUsage, providerNames, readUsage, readLastUsages } from "./providers.ts";
@@ -121,26 +122,41 @@ async function parent(folder:DeviceFolder,path:string,create:boolean) {
   return {dir,name};
 }
 export async function listWorkspace(folder:DeviceFolder) {
-  const files:{path:string;content:string}[]=[]; const folders:string[]=[];
+  const files:WorkspaceFile[]=[]; const folders:string[]=[];
   async function walk(dir:DeviceFolder,prefix:string,depth:number) {
     if(depth>20) return;
     for await(const [name,item] of dir.entries()) {
       const path=prefix+name;
       if(item.kind==="directory"){folders.push(path);await walk(item as DeviceFolder,path+"/",depth+1);}
-      else {const f=await (item as FileSystemFileHandle).getFile();if(f.size<=500000) files.push({path,content:await f.text()});}
+      else {
+        const f=await (item as FileSystemFileHandle).getFile();
+        const kind=fileKind(path,f.size,new Uint8Array(await f.slice(0,4096).arrayBuffer()));
+        files.push(kind?{path,content:"",kind,size:f.size}:{path,content:await f.text()});
+      }
     }
   }
   await walk(await workspace(folder),"",0);
   return {files,folders};
 }
 export async function saveFile(folder:DeviceFolder,path:string,content:string,create=false) {
-  if(new Blob([content]).size>500000) throw Error("Text files must be at most 500 KB.");
+  if(new Blob([content]).size>MAX_TEXT_BYTES) throw Error("Text files must be at most 500 KB.");
   const {dir,name}=await parent(folder,path,create);
   if(create) {
     try {await dir.getFileHandle(name);throw Error("A file already exists at that path.");}
     catch(e){if(!(e instanceof Error) || e.name!=="NotFoundError") throw e;}
   }
   await write(await dir.getFileHandle(name,{create}),content);
+}
+export async function readWorkspaceFile(folder:DeviceFolder,path:string) {
+  const {dir,name}=await parent(folder,path,false);
+  return (await dir.getFileHandle(name)).getFile();
+}
+export async function importWorkspaceFile(folder:DeviceFolder,path:string,file:Blob) {
+  if(file.size>MAX_IMPORT_BYTES) throw Error("Files must be at most 25 MiB.");
+  const {dir,name}=await parent(folder,path,true);
+  try {await dir.getFileHandle(name);throw Error("A file already exists at that path.");}
+  catch(e){if(!(e instanceof Error) || e.name!=="NotFoundError") throw e;}
+  await write(await dir.getFileHandle(name,{create:true}),file);
 }
 export async function createFolder(folder:DeviceFolder,path:string) {
   const {dir,name}=await parent(folder,path,true);

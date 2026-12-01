@@ -60,3 +60,18 @@ test("workspace creates real nested files, preserves existing files, and rejects
   assert.equal(attachments.children.size,1);
   assert.equal(await [...attachments.children.values()][0].value.text(),"contents");
 });
+
+test("workspace imports binary PDFs/images byte-for-byte without overwriting, and lists previews",async()=>{
+  const {importWorkspaceFile,readWorkspaceFile}=await import("../src/ui/device-storage.ts");
+  const folder=new Dir();
+  const pdf=new File([new Uint8Array([37,80,68,70,0,1,2,3])],"guide.pdf");
+  await importWorkspaceFile(folder,"docs/guide.pdf",pdf);
+  await importWorkspaceFile(folder,"main.py",new File(["print('hello')"],"main.py"));
+  await assert.rejects(importWorkspaceFile(folder,"docs/guide.pdf",new Blob(["bad"])),/already exists/);
+  assert.deepEqual(new Uint8Array(await (await readWorkspaceFile(folder,"docs/guide.pdf")).arrayBuffer()),new Uint8Array(await pdf.arrayBuffer()));
+  const {files}=await listWorkspace(folder);
+  assert.deepEqual(files.find(f=>f.path==="docs/guide.pdf"),{path:"docs/guide.pdf",content:"",kind:"pdf",size:8});
+  assert.equal(files.find(f=>f.path==="main.py").content,"print('hello')");
+  await assert.rejects(importWorkspaceFile(folder,"../outside.txt",new Blob(["bad"])),/relative workspace path/);
+  await assert.rejects(importWorkspaceFile(folder,"huge.pdf",new Blob([new Uint8Array(26*1024*1024)])),/25 MiB/);
+});
