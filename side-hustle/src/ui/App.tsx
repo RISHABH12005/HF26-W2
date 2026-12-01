@@ -1,7 +1,8 @@
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, ChevronRight, Command, CornerDownLeft, FileCode2, FileText, Folder, FolderOpen, GitBranch, LoaderCircle, MessageSquare, Plus, Save, Search, Settings2, Terminal, X } from "lucide-react";
 
-import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, ollamaModel, percentage } from "./providers";
+import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage } from "./providers";
+import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch } from "./ollama";
 
 type Message = { role: "user" | "assistant"; content: string; model?: string };
 type WorkspaceFile = { path: string; content: string };
@@ -98,7 +99,7 @@ export default function App() {
   const [provider, setProvider] = useState(false);
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
   const [providerApiKey, setProviderApiKey] = useState("");
-  const [ollamaUrl, setOllamaUrl] = useState("http://localhost:11434");
+  const [ollamaUrl, setOllamaUrl] = useState(DEFAULT_OLLAMA_URL);
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [budget, setBudget] = useState("20");
@@ -188,14 +189,9 @@ export default function App() {
       let foundModels: ModelOption[];
       let keyQuota: KeyQuota | null = null;
       if (providerKind === "ollama") {
-        const baseUrl = localUrl(ollamaUrl);
-        const response = await fetch(`${baseUrl}/api/tags`, { cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(12000) });
-        if (!response.ok) throw new Error("Ollama refused the connection. Check the allowed website origin below.");
-        const data = await response.json();
-        foundModels = Array.isArray(data.models)
-          ? data.models.filter((item: { name?: unknown }) => item && typeof item.name === "string" && item.name.trim()).map(ollamaModel)
-          : [];
-        if (!foundModels.length) throw new Error("Ollama is reachable, but no models are installed. Run ollama pull <model> first.");
+        const detected = await discoverOllama(ollamaUrl, fetch, navigator.permissions);
+        foundModels = detected.models;
+        setOllamaUrl(detected.baseUrl);
       } else {
         if (!providerApiKey.trim()) throw new Error("Enter your own API key first.");
         const response = await fetch("/api/models", {
@@ -216,9 +212,7 @@ export default function App() {
       notify(`${providerNames[providerKind]} connected — choose your model`);
     } catch (error) {
       resetConnection();
-      setConnectionError(providerKind === "ollama" && (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))
-        ? "Cannot reach local Ollama. Start Ollama, allow this website origin, restart it, and grant browser local-network access if prompted."
-        : error instanceof Error ? error.message : "Could not connect to this provider.");
+      setConnectionError(error instanceof Error ? error.message : "Could not connect to this provider.");
     } finally {
       setConnecting(false);
     }
@@ -342,8 +336,8 @@ export default function App() {
       const requestMessage = mode === "Plan" ? "[Plan mode: do not make changes. Analyze and propose a plan.]\n" + text : text;
       const fileContext = activeFile ? `Selected file: ${activeFile.path}\n\n${draftFileContent}` : "";
       const response = providerKind === "ollama"
-        ? await fetch(`${localUrl(ollamaUrl)}/api/chat`, {
-          method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
+        ? await ollamaFetch(ollamaUrl, "/api/chat", {
+          method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             model,
@@ -371,7 +365,15 @@ export default function App() {
       setUsage(current => recordUsage(current, providerKind, model, inputTokens, outputTokens, cost));
       if (providerKind === "openrouter") setQuota(data.quota || null);
 
-    } catch (err) { setMessages([...next, { role: "assistant", content: err instanceof Error ? err.message : "Request failed. Check the AI provider configuration." }]); }
+    } catch (err) {
+      const localNetworkError = providerKind === "ollama" && err instanceof TypeError;
+      if (localNetworkError) {
+        resetConnection();
+        setConnectionError("The local Ollama connection was lost. Check Ollama and the browser's loopback permission, then detect your models again.");
+        setPalette("settings");
+      }
+      setMessages([...next, { role: "assistant", content: localNetworkError ? "Lost the local Ollama connection. Reconnect in Settings and retry." : err instanceof Error ? err.message : "Request failed. Check the AI provider configuration." }]);
+    }
     finally { setSending(false); inputRef.current?.focus(); }
   }
   const filteredCommands = commands
@@ -430,20 +432,16 @@ export default function App() {
       {palette === "commands" && <><div className="term-palette-search"><Search size={13} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Type a command..." /></div><div className="term-palette-list">{filteredCommands.map((c, index) => <button key={c[2]} className={index === activeCommandIndex ? "selected" : ""} onMouseEnter={() => setActiveCommandIndex(index)} onClick={() => runCommand(c[2])}><span className="term-command-icon">{c[2] === "new" ? "+" : c[2] === "model" ? "◇" : c[2] === "settings" ? "⚙" : "›"}</span><span><strong>{c[0]}</strong><small>{c[1]}</small></span><CornerDownLeft size={12} /></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "agents" && <div className="term-palette-list">{["Build", "Plan"].map(m => <button key={m} onClick={() => { setMode(m as "Build" | "Plan"); setPalette(null); }}><span className="term-command-icon">›</span><span><strong>{m}</strong><small>{m === "Build" ? "Implement and solve tasks" : "Analyze and propose a plan"}</small></span>{m === mode && <span className="term-orange">✓</span>}</button>)}</div>}
-      {palette === "settings" && <div className="term-settings">
+      {palette === "settings" && <div className="term-settings" tabIndex={0} aria-label="AI provider settings">
         <div className="provider-heading"><Settings2 size={17} /><strong>AI provider configuration</strong><span className={"provider-status" + (provider ? " online" : "")}>{provider ? "● Connected" : "○ Disconnected"}</span></div>
         <div className="provider-modes">
           <button type="button" aria-pressed={local} disabled={sending || connecting} onClick={() => changeProvider("ollama")}><strong>Local Ollama</strong><small>Use models on your computer</small></button>
           <button type="button" aria-pressed={!local} disabled={sending || connecting} onClick={() => { if (local) changeProvider("openai"); }}><strong>Cloud API key</strong><small>Use your own provider account</small></button>
         </div>
         {local
-          ? <><label>Local Ollama address<input disabled={connecting || sending} value={ollamaUrl} onChange={event => { resetConnection(); setOllamaUrl(event.target.value); }} placeholder="http://localhost:11434" /></label>
-            <p className="term-settings-note">No API key needed. The browser talks directly to Ollama on your computer, not Vercel.</p>
-            <details className="provider-help"><summary>First-time connection / troubleshooting</summary><p>Install Ollama, download a model (e.g. <code>ollama pull llama3.2</code>), then allow this exact website origin and restart Ollama. Allow local network access in your browser if prompted.</p><code>{window.location.origin}</code>
-              <p>Windows PowerShell (quit Ollama from the system tray, then reopen it):</p><code>{`[Environment]::SetEnvironmentVariable("OLLAMA_ORIGINS", "${window.location.origin}", "User")`}</code>
-              <p>macOS (restart the Ollama app):</p><code>{`launchctl setenv OLLAMA_ORIGINS "${window.location.origin}"`}</code>
-              <p>Linux: set the same OLLAMA_ORIGINS value in the Ollama service environment and restart the service. Keep Ollama bound to loopback; do not expose it publicly.</p>
-            </details></>
+          ? <><label>Local Ollama address<input disabled={connecting || sending} value={ollamaUrl} onChange={event => { resetConnection(); setOllamaUrl(event.target.value); }} placeholder={DEFAULT_OLLAMA_URL} /></label>
+            <p className="term-settings-note">No API key needed. Your browser connects directly to Ollama on this computer.</p>
+</>
           : <><label>Provider<select disabled={connecting || sending} value={providerKind} onChange={event => changeProvider(event.target.value as ProviderName)}>
             <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option><option value="openrouter">OpenRouter (free and paid models)</option>
           </select></label><label>Your API key<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label><p className="term-settings-note">Your key stays in this tab and is securely forwarded to the selected provider for requests. It is not saved by this app. Refreshing clears it.</p></>}
@@ -452,6 +450,16 @@ export default function App() {
           <button type="button" className="term-settings-connect" disabled={connecting || sending || (!local && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting ? "Connecting..." : provider ? "Refresh models & limits" : local ? "Detect local models" : "Connect and load models"}</button>
           {provider && <button type="button" disabled={sending || connecting} onClick={() => { resetConnection(); setProviderApiKey(""); notify("Provider disconnected"); }}>Disconnect</button>}
         </div>
+        {local && !provider && <details className="provider-help"><summary>First-time connection / troubleshooting</summary>
+              <p>1. Check Ollama: <a className="provider-local-link" href={(() => { try { return `${localUrl(ollamaUrl)}/api/tags`; } catch { return `${DEFAULT_OLLAMA_URL}/api/tags`; } })()} target="_blank" rel="noopener noreferrer">Open the local model list ↗</a>. You should see a JSON list of installed models.</p>
+              <p>2. Allow this site's Local network or Loopback network permission in your browser's site settings.</p>
+              <p>3. On Windows, quit Ollama from its system tray. In PowerShell, run this command and leave the terminal running:</p>
+              <code>{`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`}</code>
+              <button type="button" className="provider-copy" onClick={() => { void navigator.clipboard.writeText(`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`).then(() => notify("Setup command copied"), () => notify("Copy the command manually")); }}>Copy Windows command</button>
+              <p>For macOS: <code>{`launchctl setenv OLLAMA_ORIGINS "${window.location.origin}"`}</code> then restart the Ollama app.</p>
+              <p>Linux: set OLLAMA_ORIGINS in the Ollama service environment and restart the service. Keep Ollama bound to loopback.</p>
+              <p>4. Click Detect local models again. You do not need a public tunnel or an API key for local models.</p>
+            </details>}
         {provider && selectedModel && <div className="provider-model-card">
           <label>Active model<select disabled={sending || connecting} value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item.id} value={item.id}>{item.label} — {billingLabel(providerKind, item)}</option>)}</select></label>
           <div className="provider-model-info"><strong>{selectedModel.id}</strong><span className={"provider-billing " + (selectedModel.billing || (selectedModel.price ? "paid" : "unknown"))}>{billingLabel(providerKind, selectedModel)}</span></div>

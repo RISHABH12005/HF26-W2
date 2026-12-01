@@ -358,3 +358,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .provider-billing { border-radius: 4px; background: #282a32; padding: 3px 6px; font-size: 10px; color: #bcbcc3; }
 .provider-billing.local, .provider-billing.free { color: #93cfac; background: #192b23; }
 .provider-billing.paid { color: #efb094; background: #352720; }
+
+/* Hide scrollbar chrome everywhere, but preserve wheel, touch and keyboard scrolling. */
+*, *::before, *::after { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.provider-local-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.provider-copy { margin-top: 7px; border: 1px solid #4b3b33; border-radius: 5px; padding: 6px 9px; background: #29201c; color: var(--accent); font-size: 10px; }
