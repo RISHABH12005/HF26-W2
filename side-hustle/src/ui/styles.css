@@ -846,3 +846,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .storage-file-row small{color:#9da0ab;font-size:12px}
 @media(max-width:540px){.storage-card{padding:11px}.storage-card-icon{width:34px;height:34px}.storage-card-head{gap:8px}}
 @media(prefers-reduced-motion:reduce){.storage-switch,.storage-switch>span{transition:none}}
+
+/* A single API entry, with the destination shown before any request. */
+.settings .api-detected{align-items:center;flex-wrap:nowrap;border-color:#4a4140}
+.settings .api-detected>div{min-width:0}
+.settings .api-detected code{overflow-wrap:anywhere;white-space:normal}
+.settings .api-detected-label{color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.03em}
+.settings .api-detected>button{flex-shrink:0;padding:7px 11px;border:1px solid #45454d;border-radius:7px;background:#202127;color:#d5d5dc;cursor:pointer}
+.settings .api-detected>button:hover{border-color:var(--accent);color:var(--accent)}

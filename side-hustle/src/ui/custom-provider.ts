@@ -1,4 +1,4 @@
-import { type ProviderName, type ModelOption, validNumber } from "./providers.ts";
+import { type ProviderName, type ModelOption, providerNames, validNumber } from "./providers.ts";
 
 export function resolveApiProvider(name:string):Exclude<ProviderName,"ollama"> {
   switch(name.trim().toLowerCase().replace(/\s+/g," ")){
@@ -19,6 +19,51 @@ export function compatibleEndpoint(value:string){
   if(!url.hostname||(!loopback&&url.protocol!=="https:")||!["https:","http:"].includes(url.protocol)||url.username||url.password||url.search||url.hash||/[\\\s]/.test(value.trim()))throw Error("Use HTTPS for cloud APIs, or HTTP/HTTPS on localhost. Do not include credentials, query parameters or fragments.");
   const base=url.origin+url.pathname.replace(/\/+$/,"");
   return {base,loopback};
+}
+type NativeApiProvider = Exclude<ProviderName,"ollama"|"compatible">;
+const nativeBases:Record<NativeApiProvider,string>={
+  openai:"https://api.openai.com/v1",
+  anthropic:"https://api.anthropic.com/v1",
+  google:"https://generativelanguage.googleapis.com/v1beta",
+  openrouter:"https://openrouter.ai/api/v1",
+};
+export type ApiDestination={kind:Exclude<ProviderName,"ollama">;label:string;base:string};
+export function nativeDestination(kind:ProviderName):ApiDestination|null{
+  if(kind==="ollama"||kind==="compatible")return null;
+  return {kind,label:providerNames[kind],base:nativeBases[kind]};
+}
+// Prefixes suggest a destination, never validate credentials or initiate requests.
+export function detectKeyDestination(value:string):ApiDestination|null{
+  const key=value.trim();
+  if(/^sk-proj-/.test(key))return nativeDestination("openai");
+  if(/^sk-ant-/.test(key))return nativeDestination("anthropic");
+  if(/^sk-or-v1-/.test(key))return nativeDestination("openrouter");
+  if(/^(AIza|AQ\.)/.test(key))return nativeDestination("google");
+  return null;
+}
+export function isApiUrl(value:string){return /^https?:\/\//i.test(value.trim());}
+export function destinationFromInput(value:string):ApiDestination{
+  const kind=resolveApiProvider(value);
+  const native=nativeDestination(kind);
+  if(native)return native;
+  const {base,loopback}=compatibleEndpoint(value);
+  // Match the actual origin and exact base, not a look-alike hostname or path.
+  for(const key of Object.keys(nativeBases) as NativeApiProvider[]){
+    if(base===nativeBases[key]||base===new URL(nativeBases[key]).origin)return nativeDestination(key)!;
+  }
+  return {kind:"compatible",label:loopback?"Local API":new URL(base).hostname,base};
+}
+export function configuredDestination(kind:ProviderName,label:string,url:string):ApiDestination|null{
+  const native=nativeDestination(kind);
+  if(native)return native;
+  if(kind!=="compatible"||!url.trim())return null;
+  try{return {kind,label:cleanProviderLabel(label)||new URL(compatibleEndpoint(url).base).hostname,base:compatibleEndpoint(url).base};}catch{return null;}
+}
+export function canConnectApi(destination:ApiDestination|null,key:string){
+  if(!destination||isApiUrl(key)||/[\r\n]/.test(key)||key.length>4096)return false;
+  const inferred=detectKeyDestination(key);
+  if(inferred&&inferred.base!==destination.base)return false;
+  return Boolean(key.trim())||compatibleEndpoint(destination.base).loopback;
 }
 export function providerUsageScope(kind:ProviderName,label:string,url:string){
   if(kind!=="compatible"||!label||label==="OpenAI-compatible")return kind;

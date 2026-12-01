@@ -1,7 +1,7 @@
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download, CircleHelp } from "lucide-react";
 
-import { resolveApiProvider, cleanProviderLabel, compatibleEndpoint, customModels, customChat, providerUsageScope } from "./custom-provider";
+import { cleanProviderLabel, compatibleEndpoint, customModels, customChat, providerUsageScope, detectKeyDestination, destinationFromInput, configuredDestination, canConnectApi, isApiUrl, type ApiDestination } from "./custom-provider";
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
 import { ToolsPanel } from "./ToolsPanel";
@@ -181,6 +181,8 @@ export default function App() {
   const [apiProviderName,setApiProviderName]=useState("");
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
   const [providerApiKey, setProviderApiKey] = useState("");
+  const [destinationDraft,setDestinationDraft]=useState("");
+  const [destinationInferred,setDestinationInferred]=useState(false);
   const [ollamaUrl, setOllamaUrl] = useState(DEFAULT_OLLAMA_URL);
   const [connecting, setConnecting] = useState(false);
   const [connectionError, setConnectionError] = useState("");
@@ -276,7 +278,7 @@ export default function App() {
     fileSaves.rebase();
     setDeletionProtected(data.deletionProtected===true);
     setExpandedFolders(new Set());setHistoryQuery("");setDeleteHistoryId("");setFileError("");setGenerationStatus("");
-    resetConnection(); setProviderApiKey(""); setBridgeToken("");
+    resetConnection(); setProviderApiKey(""); setDestinationDraft(""); setDestinationInferred(false); setBridgeToken("");
     setProviderKind(data.settings.provider);setApiProviderName(data.settings.provider==="ollama"?"":data.settings.providerLabel||providerNames[data.settings.provider]); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
     setPreferredModel(data.settings.model);
     setHistory(data.history); setUsage(data.usage); setLastUsages(data.lastUsages); setSessionSources(data.sessionSources);
@@ -512,22 +514,51 @@ export default function App() {
     setProviderKind(value);
     setApiProviderName(value==="ollama"||value==="compatible"?"":providerNames[value]);
     if(value==="compatible")setCompatibleUrl("");
-    setProviderApiKey("");setPreferredModel("");
+    setProviderApiKey("");setDestinationDraft("");setDestinationInferred(false);setPreferredModel("");
   }
-  function editProviderName(value:string){
-    if(storageBusy||sending||connecting)return;
-    resetConnection();
-    setApiProviderName(value);
-    setProviderKind(resolveApiProvider(value));
-    // A name change means switching destinations: never reuse another provider's key.
-    setProviderApiKey("");setCompatibleUrl("");setPreferredModel("");
+  function selectApiDestination(destination:ApiDestination,inferred:boolean){
+    setProviderKind(destination.kind);setApiProviderName(destination.label);
+    setCompatibleUrl(destination.base);setDestinationInferred(inferred);setDestinationDraft("");
+    setPreferredModel("");
   }
-  function editProviderEndpoint(value:string){
-    resetConnection();setCompatibleUrl(value);setProviderApiKey("");setPreferredModel("");
+  function clearApiDestination(){
+    resetConnection();setProviderKind("compatible");setApiProviderName("");setCompatibleUrl("");
+    setProviderApiKey("");setDestinationDraft("");setDestinationInferred(false);setPreferredModel("");
+  }
+  function editApiInput(value:string){
+    resetConnection();setProviderApiKey(value);setPreferredModel("");
+    if(isApiUrl(value))return; // URLs are committed on paste, Enter or blur, not mid-typing.
+    const inferred=detectKeyDestination(value);
+    if(!apiDestination||destinationInferred){
+      if(inferred)selectApiDestination(inferred,true);
+      else if(destinationInferred){
+        setProviderKind("compatible");setApiProviderName("");setCompatibleUrl("");setDestinationInferred(false);
+      }
+    }
+  }
+  function applyApiUrl(value:string){
+    try{
+      const destination=destinationFromInput(value);
+      resetConnection();setProviderApiKey("");selectApiDestination(destination,false);
+    }catch(error){
+      setConnectionError(error instanceof Error?error.message:"Invalid API base URL.");
+    }
+  }
+  function applyManualDestination(value:string){
+    if(!value.trim())return;
+    try{
+      const destination=destinationFromInput(value);
+      const inferred=detectKeyDestination(providerApiKey);
+      if(inferred&&inferred.base!==destination.base)throw Error("This key suggests a different provider. Clear it before changing the destination.");
+      resetConnection();selectApiDestination(destination,false);
+    }catch(error){
+      setConnectionError(error instanceof Error?error.message:"Enter a provider name or API base URL.");
+    }
   }
   async function connectProvider() {
     if(storageBusy)return;
     if (connecting || sending) return;
+    if(providerKind!=="ollama"&&!canConnectApi(apiDestination,providerApiKey))return;
     setConnecting(true);
     setConnectionError("");
     try {
@@ -547,7 +578,6 @@ export default function App() {
           setTransport("direct");
         }
       } else if (providerKind === "compatible") {
-        if(!cleanProviderLabel(apiProviderName))throw Error("Enter your provider name.");
         const endpoint=compatibleEndpoint(compatibleUrl);
         if(!endpoint.loopback&&!providerApiKey.trim())throw Error("Enter the API key for this endpoint.");
         if(bridgeToken.trim()){
@@ -1003,6 +1033,9 @@ export default function App() {
   const totals = providerUsage(usage, usageScope);
   const selectedTotals = model ? providerUsage(usage, usageScope, model) : null;
   const local = providerKind === "ollama";
+  const apiDestination=configuredDestination(providerKind,apiProviderName,compatibleUrl);
+  const suggestedDestination=detectKeyDestination(providerApiKey);
+  const keyMismatch=Boolean(apiDestination&&suggestedDestination&&apiDestination.base!==suggestedDestination.base);
   const localUsage = selectedModel?.billing === "local";
   const tokenCount = totals.inputTokens + totals.outputTokens;
   const last = lastUsages[usageScope + ":" + model];
@@ -1047,17 +1080,14 @@ export default function App() {
               <button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Open companion setup</button>
             </details>
           </> : <>
-            <label>Provider name<input disabled={connecting||sending||storageBusy} value={apiProviderName} maxLength={100} autoComplete="off" onChange={event=>editProviderName(event.target.value)} placeholder="Enter any AI provider name"/></label>
-            {providerKind === "compatible" && <>
-              <label>API base URL<input type="url" disabled={connecting||sending||storageBusy} value={compatibleUrl} onChange={event=>editProviderEndpoint(event.target.value)} placeholder="https://api.example.com/v1"/></label>
-              <p className="term-settings-note">Enter the provider’s OpenAI-compatible base URL (not the chat or models route). Your key is sent only to this endpoint or your optional local companion. HTTPS required for cloud APIs.</p>
-              <details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Local companion setup</button></details>
-            </>}
-            <label>API key{providerKind === "compatible" && " (optional for local servers)"}<input disabled={connecting || sending} type="password" autoComplete="off" value={providerApiKey} onChange={event => { resetConnection(); setProviderApiKey(event.target.value); }} placeholder="Paste provider API key" /></label>
-            <p className="term-settings-note">Key is held in tab memory; never saved by this app.</p>
+            <label>API key or base URL<input disabled={connecting||sending||storageBusy} type="password" autoComplete="off" spellCheck={false} value={providerApiKey} onChange={event=>editApiInput(event.target.value)} onPaste={event=>{const value=event.clipboardData.getData("text").trim();if(isApiUrl(value)){event.preventDefault();applyApiUrl(value);}}} onBlur={()=>{if(isApiUrl(providerApiKey))applyApiUrl(providerApiKey);}} onKeyDown={event=>{if(event.key==="Enter"&&isApiUrl(providerApiKey)){event.preventDefault();applyApiUrl(providerApiKey);}}} placeholder={apiDestination?"Paste key to connect, or a new URL":"Paste API key or https://…"} /></label>
+            {apiDestination ? <div className="device-address api-detected"><div><span className="api-detected-label">{destinationInferred?"Automatically detected":"API destination"}</span><strong>{apiDestination.label}</strong><code>{apiDestination.base}</code></div><button type="button" disabled={connecting||sending||storageBusy} onClick={clearApiDestination}>Change</button></div> : providerApiKey.trim()&&!isApiUrl(providerApiKey) ? <label>Provider name or base URL<input value={destinationDraft} autoComplete="off" disabled={connecting||sending||storageBusy} onChange={event=>setDestinationDraft(event.target.value)} onBlur={()=>applyManualDestination(destinationDraft)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();applyManualDestination(destinationDraft);}}} placeholder="Provider name or https://api.example.com/v1"/><small className="term-settings-note">This key doesn't identify a unique API. Enter its provider or exact base URL.</small></label> : null}
+            {keyMismatch&&<p className="connection-issue" role="alert">This key suggests {suggestedDestination?.label}, not the selected endpoint. Change the destination and paste the key again.</p>}
+            <p className="term-settings-note">{apiDestination?compatibleEndpoint(apiDestination.base).loopback?"Local server: a key is optional.":"Verify the destination before connecting.":"The provider and URL are detected from recognizable keys or a pasted API URL."} Keys stay in tab memory and are never saved.</p>
+            {providerKind==="compatible"&&apiDestination&&<details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Local companion setup</button></details>}
           </>}
           <div className="term-settings-actions">
-            <button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!local && (!apiProviderName.trim() || (providerKind==="compatible"?!compatibleUrl.trim():!providerApiKey.trim())))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
+            <button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!local && !canConnectApi(apiDestination,providerApiKey))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
             {provider && <button type="button" disabled={sending || connecting} onClick={() => {resetConnection();setProviderApiKey("");notify("Disconnected");}}>Disconnect</button>}
           </div>
           {connectionError && <div className="connection-issue" role="alert"><strong>Couldn't connect</strong><p>{connectionError}</p></div>}

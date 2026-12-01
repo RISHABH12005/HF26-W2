@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {resolveApiProvider, compatibleEndpoint, customModels, customChat, providerUsageScope} from "../src/ui/custom-provider.ts";
+import {resolveApiProvider, compatibleEndpoint, customModels, customChat, providerUsageScope, detectKeyDestination, destinationFromInput, configuredDestination, canConnectApi} from "../src/ui/custom-provider.ts";
 import {recordUsage,emptyUsage,providerUsage} from "../src/ui/providers.ts";
 test("typed names resolve known integrations; arbitrary names use compatible protocol",()=>{
   for(const [name,kind] of [["OpenAI","openai"],[" Claude ","anthropic"],["Gemini","google"],["Google Gemini","google"],["Open Router","openrouter"],["DeepSeek","compatible"],["My custom model server","compatible"]])
     assert.equal(resolveApiProvider(name),kind);
   const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
-  assert.match(app,/<label>Provider name<input/);
+  assert.match(app,/<label>API key or base URL<input/);
+  assert.doesNotMatch(app,/API key\{providerKind/);
   assert.doesNotMatch(app,/<label>Provider<select/);
-  assert.match(app,/setProviderKind\(resolveApiProvider\(value\)\)/);
-  assert.match(app,/function editProviderEndpoint\(value:string\)\{\s*resetConnection\(\);setCompatibleUrl\(value\);setProviderApiKey\(""\)/);
+  assert.match(app,/function clearApiDestination\(\)/);
+  assert.match(app,/onPaste=\{event=>\{const value=event.clipboardData/);
 });
 test("custom endpoints accept HTTPS and local HTTP, reject insecure or credential-bearing URLs",()=>{
   assert.deepEqual(compatibleEndpoint("https://example.com/openai/v1/"),{base:"https://example.com/openai/v1",loopback:false});
@@ -61,4 +62,35 @@ test("usage remains separate by custom name and endpoint",()=>{
   usage=recordUsage(usage,b,"model",9,2,null);
   assert.equal(providerUsage(usage,a).inputTokens,14);
   assert.equal(providerUsage(usage,c).requests,0);
+});
+
+test("recognized keys suggest native APIs, generic keys never guess",()=>{
+  for(const [key,kind] of [["sk-proj-example","openai"],["sk-ant-api03-example","anthropic"],["sk-or-v1-example","openrouter"],["AIzaexample","google"],["AQ.example","google"]]){
+    const dest=detectKeyDestination(key);assert.equal(dest.kind,kind);assert.equal(canConnectApi(dest,key),true);
+  }
+  for(const key of ["sk-generic","123random","", "gsk_unknown"])assert.equal(detectKeyDestination(key),null);
+});
+test("pasted URLs detect the exact native endpoint or preserve the explicit custom endpoint",()=>{
+  assert.equal(destinationFromInput("https://api.openai.com/v1/").kind,"openai");
+  assert.equal(destinationFromInput("https://api.anthropic.com").kind,"anthropic");
+  assert.equal(destinationFromInput("Gemini").kind,"google");
+  assert.equal(destinationFromInput("https://openrouter.ai/api/v1").kind,"openrouter");
+  for(const url of ["https://api.openai.com.evil.test/v1","https://api.openai.com/other","https://example.com/v1","http://localhost:1234/v1"]){
+    assert.equal(destinationFromInput(url).kind,"compatible");
+    assert.equal(destinationFromInput(url).base,url);
+  }
+  assert.throws(()=>destinationFromInput("https://api.example.com/v1?key=secret"));
+  assert.throws(()=>destinationFromInput("Unknown provider"));
+});
+test("only explicit valid destinations can connect, without cross-provider credential guesses",()=>{
+  const openai=destinationFromInput("OpenAI"), custom=destinationFromInput("https://example.com/v1");
+  assert.equal(canConnectApi(null,"sk-generic"),false);
+  assert.equal(canConnectApi(openai,"sk-generic"),true);
+  assert.equal(canConnectApi(openai,"sk-ant-api03-example"),false);
+  assert.equal(canConnectApi(custom,"sk-proj-example"),false);
+  assert.equal(canConnectApi(custom,""),false);
+  assert.equal(canConnectApi(custom,"https://api.example.com/v1"),false);
+  assert.equal(canConnectApi(destinationFromInput("http://localhost:1234/v1"),""),true);
+  assert.equal(configuredDestination("compatible","Example","https://example.com/v1").base,"https://example.com/v1");
+  assert.equal(configuredDestination("compatible","","invalid"),null);
 });
