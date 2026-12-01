@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+const require=createRequire(import.meta.url);
+const bundle=buildSync({entryPoints:[fileURLToPath(new URL("../src/ui/ConversationScreen.tsx",import.meta.url))],bundle:true,write:false,format:"cjs",platform:"node",jsx:"automatic",external:["react","react-dom","lucide-react"]});
+const mod={exports:{}};
+new Function("require","module","exports",bundle.outputFiles[0].text)(require,mod,mod.exports);
+const {MessageCard,ChatComposer,ConversationScreen}=mod.exports;
+const copy=async()=>true;
+function props(overrides={}){
+  return {input:"",inputRef:{current:null},onChange(){},onKeyDown(){},onSend(){},model:"",models:[],onSelectModel(){},onModel(){},onCommands(){},onInterrupt(){},sending:false,busy:false,generationStatus:"",slashMenu:null,messages:[],title:"Test chat",stopping:false,onCopy:copy,onNew(){},onHistory(){},...overrides};
+}
+function elements(node){
+  if(Array.isArray(node))return node.flatMap(elements);
+  if(!node||typeof node!=="object"||!node.props)return [];
+  return [node,...elements(node.props.children)];
+}
+test("assistant renders real Markdown headings, lists, tables, code and source details",()=>{
+  const content="### Heading\n\n**Bold**\n\n- One\n- Two\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```python\nprint('ok')\n```";
+  const html=renderToStaticMarkup(createElement(MessageCard,{message:{role:"assistant",content,model:"qwen2.5:7b",sources:["[S1] Notes"]},onCopy:copy}));
+  assert.match(html,/<h3>Heading<\/h3>/);
+  assert.match(html,/<strong>Bold<\/strong>/);
+  assert.match(html,/<li>One<\/li>/);
+  assert.match(html,/<table>/);
+  assert.match(html,/<pre><code class="language-python">/);
+  assert.match(html,/aria-label="Copy code"/);
+  assert.match(html,/aria-label="Copy message"/);
+  assert.match(html,/<details class="chat-sources"/);
+  assert.match(html,/qwen2.5:7b/);
+});
+test("model responses do not execute embedded HTML or load remote images",()=>{
+  const content='<script>alert(1)</script>\n\n![tracking](https://example.com/pixel.png)\n\n[unsafe](javascript:alert(1)) [safe](https://example.com/)';
+  const html=renderToStaticMarkup(createElement(MessageCard,{message:{role:"assistant",content},onCopy:copy}));
+  assert.doesNotMatch(html,/<script|<img|href="javascript:|pixel\.png/);
+  assert.match(html,/\[Image: tracking\]/);
+  assert.match(html,/href="https:\/\/example.com\/" target="_blank" rel="noopener noreferrer"/);
+});
+test("user message stays literal, and chat screen has direct session and history actions",()=>{
+  const html=renderToStaticMarkup(createElement(ConversationScreen,props({messages:[{role:"user",content:"**literal**"}]})));
+  assert.match(html,/\*\*literal\*\*/);
+  assert.match(html,/aria-label="New session"/);
+  assert.match(html,/aria-label="Chat history"/);
+  assert.match(html,/aria-label="Commands"/);
+  assert.doesNotMatch(html,/Agent mode|GitBranch|term-footer-meta/);
+});
+test("composer model selection, send and command controls invoke callbacks without altering draft",()=>{
+  const calls=[];
+  const el=ChatComposer(props({input:"draft",models:[{id:"7b",label:"Local 7B"},{id:"8b",label:"Local 8B"}],model:"7b",onSelectModel:v=>calls.push(v),onCommands:()=>calls.push("commands"),onSend:()=>calls.push("send")}));
+  const all=elements(el);
+  assert.equal(all.find(e=>e.type==="textarea").props.value,"draft");
+  all.find(e=>e.props["aria-label"]==="Select AI model").props.onChange({target:{value:"8b"}});
+  all.find(e=>e.props["aria-label"]==="Open commands").props.onClick();
+  el.props.onSubmit({preventDefault(){}});
+  assert.deepEqual(calls,["8b","commands","send"]);
+});
+test("pending generation disables model changes and offers interrupt, with no duplicate send",()=>{
+  let count=0;
+  const el=ChatComposer(props({input:"draft",sending:true,busy:true,models:[{id:"7b",label:"Local"}],model:"7b",onInterrupt:()=>count++,onSend:()=>{throw Error("unexpected send");}}));
+  const all=elements(el);
+  assert.equal(all.find(e=>e.props["aria-label"]==="Select AI model").props.disabled,true);
+  assert.equal(all.find(e=>e.props["aria-label"]==="Send message"),undefined);
+  all.find(e=>e.props["aria-label"]==="Interrupt response").props.onClick();
+  el.props.onSubmit({preventDefault(){}});
+  assert.equal(count,1);
+});
