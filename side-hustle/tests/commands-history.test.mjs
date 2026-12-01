@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {commands,slashMatches,isSlashInput,filterCommands,shortcutCommand} from "../src/ui/commands.ts";
+import {commands,helpSections,slashMatches,isSlashInput,filterCommands,shortcutCommand} from "../src/ui/commands.ts";
 import {readHistory,saveSession,searchHistory} from "../src/ui/history.ts";
 
 test("exactly seven unique commands share menu, slash, and shortcut mappings",()=>{
@@ -36,4 +36,19 @@ test("history skips malformed records and bounds saved messages and sessions",()
   const session={id:"big",title:"Large",updatedAt:100,messages:Array.from({length:101},(_,i)=>({role:"user",content:String(i)}))};
   assert.equal(readHistory([session])[0].messages.length,100);
   assert.equal(readHistory([session])[0].messages[0].content,"1");
+});
+
+test("Help reflects current desktop, rename, generation and workspace controls",()=>{
+  const rows=helpSections.flatMap(section=>section.rows);
+  const keys=action=>rows.find(row=>row.action===action)?.keys;
+  assert.equal(keys("Rename conversation"),"Double-click title");
+  assert.equal(keys("Rename focused title"),"F2");
+  assert.equal(keys("Save new title"),"Enter");
+  assert.equal(keys("Complete highlighted slash command"),"Tab");
+  assert.equal(keys("Interrupt AI response"),"Esc");
+  assert.equal(keys("Stop / unload local Ollama model¹"),"Esc Esc");
+  assert.equal(keys("Open context menu"),"Right click / Shift+F10");
+  assert.equal(keys("Rename focused file / folder"),"Double click / F2");
+  assert.equal(keys("Confirm new file, folder or rename"),"Enter");
+  assert.equal(rows.some(row=>/agent|build \/ plan/i.test(row.action)),false);
 });

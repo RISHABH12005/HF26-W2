@@ -733,3 +733,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .chat-header{min-height:48px}
   .chat-footer .chat-composer textarea{min-height:96px;padding:15px 17px;max-height:min(280px,40dvh)}
 }
+
+/* Help remains scrollable and readable with the complete shortcut list. */
+.help-section{display:grid;gap:5px;min-width:0}
+.help-panel .help-command kbd{max-width:52%;white-space:normal;text-align:right;line-height:1.4}
+.help-panel>h3,.help-section>h3{color:#edb290}

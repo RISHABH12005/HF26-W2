@@ -22,3 +22,38 @@ export function filterCommands(query: string): AppCommand[] {
 export function shortcutCommand(key: Pick<KeyboardEvent,"altKey"|"ctrlKey"|"metaKey"|"shiftKey"|"code">): AppCommand | undefined {
   return key.altKey && !key.ctrlKey && !key.metaKey && !key.shiftKey ? commands.find(c=>c.code===key.code) : undefined;
 }
+
+/** Help entries describe the actual interaction paths; slash and Alt commands use commands above. */
+export const helpSections = [
+  { title: "Chat & commands", rows: [
+    { action: "Open command menu", keys: "Ctrl+K / ⌘+K" },
+    { action: "Show slash commands", keys: "/" },
+    { action: "Navigate command suggestions", keys: "↑ / ↓" },
+    { action: "Complete highlighted slash command", keys: "Tab" },
+    { action: "Send message / run selected command", keys: "Enter" },
+    { action: "Insert a new line", keys: "Shift+Enter" },
+    { action: "Close menu / dismiss slash suggestions", keys: "Esc" },
+  ] },
+  { title: "Conversation", rows: [
+    { action: "Rename conversation", keys: "Double-click title" },
+    { action: "Rename focused title", keys: "F2" },
+    { action: "Save new title", keys: "Enter" },
+    { action: "Cancel rename", keys: "Esc" },
+    { action: "Interrupt AI response", keys: "Esc" },
+    { action: "Stop / unload local Ollama model¹", keys: "Esc Esc" },
+    { action: "Return to newest message", keys: "Click Latest" },
+    { action: "Copy message or code block", keys: "Click Copy" },
+  ] },
+  { title: "Workspace explorer", rows: [
+    { action: "Select file / folder", keys: "Left click" },
+    { action: "Open context menu", keys: "Right click / Shift+F10" },
+    { action: "Rename focused file / folder", keys: "Double click / F2" },
+    { action: "Expand / collapse focused folder", keys: "→ / ←" },
+    { action: "Copy / cut / paste selected item", keys: "Ctrl+C / X / V" },
+    { action: "Delete focused item", keys: "Delete" },
+    { action: "Save editor file (also autosaves)", keys: "Ctrl+S / ⌘+S" },
+    { action: "Confirm new file, folder or rename", keys: "Enter" },
+    { action: "Cancel inline name / close workspace", keys: "Esc" },
+    { action: "Move or import files", keys: "Drag & drop" },
+  ] },
+] as const;

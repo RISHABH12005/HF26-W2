@@ -6,7 +6,7 @@ import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, oll
 import { ToolsPanel } from "./ToolsPanel";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
 
-import { commands, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
+import { commands, helpSections, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
 import { readHistory, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
 import { SlashMenu } from "./SlashMenu";
 import { WelcomeScreen } from "./WelcomeScreen";
@@ -1003,15 +1003,12 @@ export default function App() {
         </div>) : <p className="term-palette-empty">{history.length ? "No matching chats." : "No saved chats yet. Start a conversation to build your history."}</p>}</div>
       </div>}
       {palette === "help" && <div className="help-panel">
-        <p>Type <kbd>/</kbd> in the chat box to see all commands. Choose with the arrow keys or click a command. Shortcuts work while the website is focused.</p>
+        <p>On PC, the chat interface is keyboard-first. Type <kbd>/</kbd> in the chat box or press <kbd>Ctrl+K</kbd> to access commands without a toolbar. Use the commands below to switch models, start chats, open history, and more.</p>
+        <h3>Application commands</h3>
         <div className="help-command-list">{commands.map(c=><div key={c.id} className="help-command"><span><strong>{c.title}</strong><small>{c.description}</small></span><code>{c.slash}</code><kbd>{c.shortcut}</kbd></div>)}</div>
-        <h3>Chat controls</h3><div className="help-command-list">
-          <div className="help-command"><span>Open command menu</span><kbd>Ctrl+K / ⌘+K</kbd></div>
-          <div className="help-command"><span>Send message / select command</span><kbd>Enter</kbd></div>
-          <div className="help-command"><span>New line</span><kbd>Shift+Enter</kbd></div>
-          <div className="help-command"><span>Navigate commands</span><kbd>↑ / ↓</kbd></div>
-          <div className="help-command"><span>Interrupt AI response</span><kbd>Esc</kbd></div><div className="help-command"><span>Stop response / unload local Ollama model</span><kbd>Esc Esc</kbd></div><div className="help-command"><span>Close menu / dismiss suggestions</span><kbd>Esc</kbd></div>
-        </div><p>On Mac use Option instead of Alt. Some operating-system or browser shortcuts may take priority; slash commands also work without a keyboard shortcut.</p>
+        {helpSections.map(section=><section key={section.title} className="help-section"><h3>{section.title}</h3><div className="help-command-list">{section.rows.map(row=><div key={row.action} className="help-command"><span>{row.action}</span><kbd>{row.keys}</kbd></div>)}</div></section>)}
+        <p>¹ Press Esc twice within {DOUBLE_ESCAPE_MS} ms to stop a response. Local Ollama models are unloaded when supported; cloud models only receive a cancellation request. Esc cancels an active rename or closes a menu instead when one is focused.</p>
+        <p>On Mac use Option instead of Alt, and ⌘ instead of Ctrl for application shortcuts. Some browser or operating-system shortcuts may take priority. Slash commands work without keyboard shortcuts.</p>
       </div>}
       {palette === "files" && <div className={"term-workspace workspace-upgraded"+(dragOver?" is-dragging":"")}
         onDragOver={event=>{if(event.dataTransfer.types.includes("Files")||event.dataTransfer.types.includes(WORKSPACE_DRAG)){event.preventDefault();if(event.dataTransfer.types.includes("Files"))setDragOver(true);event.dataTransfer.dropEffect=event.dataTransfer.types.includes(WORKSPACE_DRAG)?"move":"copy";}}}
