@@ -10,6 +10,7 @@ import { commands, helpSections, filterCommands, isSlashInput, slashMatches, sho
 import { readHistory, searchHistory, HISTORY_KEY, type ChatSession, type Message } from "./history";
 import { SlashMenu } from "./SlashMenu";
 import { WelcomeScreen } from "./WelcomeScreen";
+import { SettingsHeader, SettingsTabs, ProviderModeCards, SettingsModelPicker } from "./SettingsControls";
 import { ConversationScreen } from "./ConversationScreen";
 import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedFolder, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
 import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWorkspacePath, copyDestination} from "./workspace-files";
@@ -906,16 +907,12 @@ export default function App() {
       {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
-      {palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "settings" ? "Settings" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
+      {palette==="settings"?<SettingsHeader onClose={()=>setPalette(null)}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} archiveFile={async file=>{if(!store || !storageReady) throw Error("Choose your local storage folder first.");await archiveAttachment(store.folder,file);}} />}
-      {palette === "settings" && <div className="term-settings compact-settings" tabIndex={0} aria-label="AI provider settings">
-        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-          <button role="tab" type="button" aria-selected={settingsTab === "connection"} onClick={() => setSettingsTab("connection")}>Connection</button>
-          <button role="tab" type="button" aria-selected={settingsTab === "storage"} onClick={openStorage}>Storage</button>
-          <button role="tab" type="button" aria-selected={settingsTab === "usage"} onClick={() => setSettingsTab("usage")}>Usage <span>{tokenCount.toLocaleString()}</span></button>
-        </div>
+      {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={setSettingsTab}/>
+      <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
         {settingsTab === "storage" ? <>
           <div className="connection-heading"><div><h2>Local storage</h2><p>Choose a folder on your computer to keep your AI workspace.</p></div><span className={"provider-status"+(storageReady?" online":"")}>{storageReady?"● Local": "○ Setup required"}</span></div>
           <div className="device-address storage-location"><FolderOpen size={20}/><div><strong>{store?.folder.name || pendingFolder?.name || "No folder selected"}</strong><small>{storageReady?saveStatus:pendingFolder?"Permission required":"Your data stays on your device"}</small></div></div>
@@ -929,11 +926,8 @@ export default function App() {
           <p className="term-settings-note">Open an existing folder to load its saved data or choose a new folder. A new folder copies current chat data and settings, but does not move project files or original attachments. Original files remain on disk; archived attachments are kept even when detached from a chat. API keys and companion tokens are never saved. Local AI requests stay local; cloud models receive the prompts and selected excerpts you send.</p>
           <p className="term-settings-note">Desktop Chrome or Edge is required. The browser may ask again for folder permission when reopened. Choose a dedicated folder, not a system folder. Keep this folder private; the data file is not encrypted.</p>
         </> : settingsTab === "connection" ? <>
-          <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{provider ? "● Connected" : "○ Offline"}</span></div>
-          <div className="provider-modes">
-            <button type="button" aria-pressed={local} disabled={sending || connecting} onClick={() => changeProvider("ollama")}><strong>Local device</strong><small>Installed Ollama models</small></button>
-            <button type="button" aria-pressed={!local} disabled={sending || connecting} onClick={() => { if (local) changeProvider("openai"); }}><strong>API / custom</strong><small>Cloud and compatible servers</small></button>
-          </div>
+          <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span></div>
+          <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("openai");}}/>
           {local ? <>
             <div className="device-address"><div><strong>Ollama</strong><small>{localDevice ? "Local desktop mode · no browser CORS" : "Runs on this device · no API key required"}</small></div><code>{ollamaUrl}</code></div>
             <details className="provider-help connection-advanced" open={Boolean(connectionError) || undefined}><summary>Advanced connection</summary>
@@ -956,7 +950,7 @@ export default function App() {
             <p className="term-settings-note">Key is held in tab memory; never saved by this app.</p>
           </>}
           <div className="term-settings-actions">
-            <button type="button" className="term-settings-connect primary-connect" disabled={connecting || sending || (!local && providerKind !== "compatible" && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
+            <button type="button" className="term-settings-connect primary-connect" disabled={connecting || sending || (!local && providerKind !== "compatible" && !providerApiKey.trim())} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
             {provider && <button type="button" disabled={sending || connecting} onClick={() => {resetConnection();setProviderApiKey("");notify("Disconnected");}}>Disconnect</button>}
           </div>
           {connectionError && <div className="connection-issue" role="alert"><strong>Couldn't connect</strong><p>{connectionError}</p></div>}
@@ -971,7 +965,7 @@ export default function App() {
             <button type="button" className="provider-copy" onClick={() => void navigator.clipboard.writeText(`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`).then(() => notify("Copied setup command"), () => notify("Copy the command manually"))}>Copy direct connection command</button>
           </details>}
           {provider && selectedModel && <div className="provider-model-card">
-            <label>Detected models · {models.length}<select disabled={sending || connecting} value={model} onChange={event => setModel(event.target.value)}>{models.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            <SettingsModelPicker models={models} model={model} busy={sending||connecting} onChange={setModel}/>
             <div className="provider-model-info"><span className={"provider-billing " + (selectedModel.billing || (selectedModel.price ? "paid" : "unknown"))}>{billingLabel(providerKind, selectedModel)}</span>{local && <small>{transport === "device" ? "Desktop connection" : transport === "companion" ? "Companion connection" : "Browser connection"}</small>}</div>
             {selectedModel.price && <p className="term-settings-note">{formatUsd(selectedModel.price.inputPerMillion)} input / {formatUsd(selectedModel.price.outputPerMillion)} output per million tokens</p>}
             <button className="use-model-button" type="button" onClick={() => {setPalette(null);inputRef.current?.focus();}}>Use this model <ChevronRight size={14}/></button>
@@ -980,6 +974,7 @@ export default function App() {
         </> : <>
           <div className="connection-heading"><div><h2>Automatic usage</h2><p>Measured from model responses, updated after every chat.</p></div><span className="provider-status">{providerNames[providerKind]}</span></div>
           <div className="usage-hero"><span>Total tokens · this month</span><strong>{tokenCount.toLocaleString()}</strong><small>{totals.requests.toLocaleString()} {totals.requests === 1 ? "request" : "requests"} on this site{totals.missingTokens > 0 ? " · Some responses did not report counts" : ""}</small></div>
+          {tokenCount>0&&<div className="settings-usage-breakdown" role="img" aria-label={`Input tokens ${totals.inputTokens.toLocaleString()}, output tokens ${totals.outputTokens.toLocaleString()}`}><span style={{width:`${100*totals.inputTokens/tokenCount}%`}}/><span style={{width:`${100*totals.outputTokens/tokenCount}%`}}/></div>}
           <div className="usage-number-grid"><div><span>Input tokens</span><strong>{totals.inputTokens.toLocaleString()}</strong></div><div><span>Output tokens</span><strong>{totals.outputTokens.toLocaleString()}</strong></div></div>
           {model && <div className="usage-detail"><span>{model} · this month</span><strong>{selectedTokenCount.toLocaleString()} tokens</strong></div>}
           {localUsage || (local && !selectedModel) ? <div className="term-usage-meter"><div><span>Last request · context window</span><strong>{contextPercent === null ? "Unavailable" : contextPercent.toFixed(1) + "%"}</strong></div>
@@ -994,7 +989,7 @@ export default function App() {
           <p className="term-settings-note">Counts cover only requests recorded in this local data folder. They do not include usage in other apps or devices. No manual budget or token target needed.</p>
           <button type="button" className="use-model-button" onClick={() => setSettingsTab("connection")}>Back to connection</button>
         </>}
-      </div>}
+      </div></>}
       {palette === "search" && <div className="history-panel">
         <div className="term-palette-search"><Search size={16}/><input autoFocus value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder="Search saved chats..." aria-label="Search chat history"/></div>
         <p className="history-note">Saved in your selected local folder. Reopening a chat restores its attached extracted sources. API keys and companion tokens are never saved.</p>
