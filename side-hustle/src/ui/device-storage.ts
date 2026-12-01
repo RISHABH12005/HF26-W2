@@ -1,7 +1,7 @@
 import { cleanProviderLabel, isOllamaCloudEndpoint } from "./custom-provider.ts";
 import { createStorageKey, decryptStorage, encryptStorage, encryptedEnvelope, PasswordRequiredError, type StorageKey } from "./storage-crypto.ts";
 import { fileKind, MAX_IMPORT_BYTES, MAX_TEXT_BYTES, type WorkspaceFile } from "./workspace-files.ts";
-import { type ChatSession, type Message } from "./history.ts";
+import { isFailedMessage, type ChatSession, type Message } from "./history.ts";
 import { type Source } from "./tools.ts";
 import { type ProviderName, type UsageLedger, type LastUsage, providerNames, readUsage, readLastUsages } from "./providers.ts";
 
@@ -69,7 +69,7 @@ export function decodeData(value:unknown): DeviceData {
     if (!s || typeof s.id!=="string" || typeof s.title!=="string" || !Number.isFinite(s.updatedAt) || !Array.isArray(s.messages)) throw Error("Invalid saved chat. The data file has not been overwritten.");
     const messages:Message[] = s.messages.map(m=>{
       if (!m || !["user","assistant"].includes(m.role) || typeof m.content!=="string") throw Error("Invalid saved message.");
-      return {role:m.role,content:m.content,...(typeof m.model==="string"?{model:m.model}:{}),...(Array.isArray(m.sources)?{sources:m.sources.filter(x=>typeof x==="string")}: {})};
+      return {role:m.role,content:m.content,...(isFailedMessage(m)?{failed:true}:{}),...(typeof m.model==="string"?{model:m.model}:{}),...(Array.isArray(m.sources)?{sources:m.sources.filter(x=>typeof x==="string")}: {})};
     });
     return {id:s.id,title:s.title,updatedAt:s.updatedAt,messages};
   });

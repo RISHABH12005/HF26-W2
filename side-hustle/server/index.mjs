@@ -79,10 +79,27 @@ async function openRouterQuota(apiKey) {
   return {limit:nonnegative(data.limit)?data.limit:null,remaining:nonnegative(data.limit_remaining)?data.limit_remaining:null,
     reset:typeof data.limit_reset==="string"?data.limit_reset:null,freeTier:typeof data.is_free_tier==="boolean"?data.is_free_tier:null};
 }
-function ollamaCloudError(status,operation) {
-  if(status===401||status===403)return "Ollama Cloud rejected this API key. Check your Ollama account and create or copy a valid key.";
-  if(status===429)return "Ollama Cloud rate limit or account quota reached. Check your Ollama usage.";
-  return "Ollama Cloud could not complete the "+operation+". Check model availability and retry.";
+// Return only fixed, actionable messages; upstream bodies may echo secrets.
+async function ollamaCloudFailure(response,operation){
+  const status=response.status;
+  let detail="";
+  try{
+    const payload=await response.json();
+    if(typeof payload?.error==="string")detail=payload.error.slice(0,2000).toLowerCase();
+  }catch{}
+  let reason;
+  if(status===401)reason="API key rejected. Reconnect using a valid Ollama key.";
+  else if(status===402||/insufficient (?:credits|balance|funds)|payment required|no credits|(?:credit|balance).*(?:exhausted|depleted|insufficient)/i.test(detail))reason="Insufficient cloud credits. Check your balance in Ollama's account settings.";
+  else if(status===429||/rate limit|usage limit|quota exceeded/i.test(detail))reason="Rate limit or usage quota reached. Check your Ollama usage and retry when the limit resets.";
+  else if(status===403&&operation==="key verification")reason="API key rejected or missing account permissions. Check your Ollama account.";
+  else if(status===403)reason="Access denied for this model or account. Check your plan or switch models (Alt+2).";
+  else if(status===404||/model.*(?:not found|does not exist|not available|unsupported)/i.test(detail))reason="Model unavailable. Refresh the model list or switch models (Alt+2).";
+  else if(status===400||status===422)reason="Ollama rejected the request or selected model. Switch models (Alt+2) and retry.";
+  else if(status===503||status===502||status===504)reason="Cloud model or service temporarily unavailable. Try again later or switch models (Alt+2).";
+  else reason="Ollama could not complete the "+operation+". Check model availability and retry.";
+  const code=[400,401,402,403,404,408,422,429,500,502,503,504].includes(status)?status:502;
+  console.warn("Ollama Cloud "+operation+" HTTP "+status);
+  return {status:code,error:"Ollama Cloud (HTTP "+status+"): "+reason};
 }
 function safeProviderStatus(status) {
   return status === 401 || status === 403 ? 401 : status === 429 ? 429 : 502;
@@ -117,15 +134,16 @@ app.post("/api/models", async (req,res) => {
       const auth=await fetch("https://ollama.com/api/usage?range=24h",{
         headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(10000),cache:"no-store",redirect:"error"
       });
-      if(!auth.ok)return res.status(safeProviderStatus(auth.status)).json({error:ollamaCloudError(auth.status,"key verification")});
+      if(!auth.ok){const failure=await ollamaCloudFailure(auth,"key verification");return res.status(failure.status).json({error:failure.error});}
       const verified=await auth.json();
       if(verified?.range!=="24h"||!verified.totals||typeof verified.totals!=="object")
         return res.status(502).json({error:"Ollama Cloud returned an unexpected key-verification response."});
     }
     const response = await fetch(requests[provider].url,{headers:requests[provider].headers,signal:AbortSignal.timeout(15000),cache:"no-store",redirect:"error"});
-    if (!response.ok) return res.status(safeProviderStatus(response.status)).json({error:provider==="ollama-cloud"
-      ? ollamaCloudError(response.status,"model list")
-      : "The provider rejected the API key or model-list request. Check the key and account access."});
+    if(!response.ok){
+      if(provider==="ollama-cloud"){const failure=await ollamaCloudFailure(response,"model list");return res.status(failure.status).json({error:failure.error});}
+      return res.status(safeProviderStatus(response.status)).json({error:"The provider rejected the API key or model-list request. Check the key and account access."});
+    }
     const payload = await response.json();
     const entries = provider === "google" || provider === "ollama-cloud" ? payload.models : payload.data;
     const models = (Array.isArray(entries) ? entries : [])
@@ -225,7 +243,7 @@ app.post("/api/chat", async (req,res) => {
           {role:"system",content:system},...history.slice(-12),{role:"user",content:message.trim()}
         ]}),signal,cache:"no-store",redirect:"error"
       });
-      if(!response.ok)return res.status(safeProviderStatus(response.status)).json({error:ollamaCloudError(response.status,"chat request")});
+      if(!response.ok){const failure=await ollamaCloudFailure(response,"chat request");return res.status(failure.status).json({error:failure.error});}
       const result=await response.json();
       answer=typeof result.message?.content==="string"?result.message.content:"";
       inputTokens=result.prompt_eval_count;
@@ -273,6 +291,12 @@ app.post("/api/chat", async (req,res) => {
     });
   } catch(err) {
     if(cancelled.signal.aborted||res.destroyed)return;
+    if(selectedProvider==="ollama-cloud"){
+      const timeout=signal.aborted||err?.name==="TimeoutError";
+      const status=timeout?504:502;
+      console.warn("Ollama Cloud chat "+(timeout?"timed out":"network or response error"));
+      return res.status(status).json({error:timeout?"Ollama Cloud request timed out. Try a faster model (Alt+2).":"Ollama Cloud returned an unreadable response or could not be reached. Retry or switch models (Alt+2)."});
+    }
     const status = safeProviderStatus(err?.status || err?.statusCode);
     res.status(status).json({error:"The AI provider request failed. Check the API key, model access, and account quota."});
   } finally {res.off("close",close);}

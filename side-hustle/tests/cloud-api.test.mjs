@@ -106,10 +106,21 @@ test("Ollama Cloud returns actionable authentication and rate-limit errors witho
     for(const status of [401,403,429]){
       globalThis.fetch=async(url)=>{assert.equal(url,"https://ollama.com/api/usage?range=24h");return Response.json({error:"private-key-not-for-client"},{status});};
       const r=await post("/api/models",{provider:"ollama-cloud"});
-      assert.equal(r.status,status===403?401:status);
+      assert.equal(r.status,status);
       const result=await r.json();assert.match(result.error,status===429?/quota/:/API key/);assert.doesNotMatch(result.error,/private-key/);
     }
   }finally{globalThis.fetch=prev;}
+});
+test("Ollama chat failures preserve actionable upstream HTTP status and do not leak upstream error text",async()=>{
+  const previous=globalThis.fetch;
+  try{
+    for(const [status,detail,pattern] of [[402,"insufficient credits secret","credits"],[403,"plan denied secret","Access denied"],[404,"model not found secret","Model unavailable"],[400,"invalid request secret","rejected the request"],[429,"limit secret","quota"],[503,"unavailable secret","temporarily unavailable"]]){
+      globalThis.fetch=async(url)=>{assert.equal(url,"https://ollama.com/api/chat");return Response.json({error:detail},{status});};
+      const r=await post("/api/chat",{provider:"ollama-cloud",model:"gemma4:31b",message:"hello"});
+      assert.equal(r.status,status);
+      const data=await r.json();assert.match(data.error,new RegExp("HTTP "+status));assert.match(data.error,new RegExp(pattern));assert.doesNotMatch(data.error,/secret/);
+    }
+  }finally{globalThis.fetch=previous;}
 });
 test.after(()=>{globalThis.fetch=originalFetch;server.close();});
 

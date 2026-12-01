@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Check, Command, Copy, History, LoaderCircle, Messag
 import { Children, isValidElement, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type ReactElement, type RefObject } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Message } from "./history";
+import { isFailedMessage, type Message } from "./history";
 
 type CopyAction = (text:string)=>Promise<boolean>;
 type ComposerProps = {
@@ -42,8 +42,9 @@ function CopyButton({text,onCopy,label="Copy message"}:{text:string;onCopy:CopyA
 
 export function MessageCard({message,onCopy}:{message:Message;onCopy:CopyAction}) {
   const assistant=message.role==="assistant";
-  return <article className={"chat-message "+message.role} aria-label={assistant?"My AI response":"Your message"}>
-    <div className="chat-message-heading"><span className="chat-avatar" aria-hidden="true">{assistant?<Sparkles size={15}/>:<UserRound size={15}/>}</span><strong>{assistant?"My AI":"You"}</strong>{assistant&&message.model&&<span className="chat-model-tag" title={message.model}>{message.model}</span>}</div>
+  const failed=isFailedMessage(message);
+  return <article className={"chat-message "+message.role} aria-label={failed?"Request failed":assistant?"My AI response":"Your message"}>
+    <div className="chat-message-heading"><span className="chat-avatar" aria-hidden="true">{assistant?<Sparkles size={15}/>:<UserRound size={15}/>}</span><strong>{failed?"Request failed":assistant?"My AI":"You"}</strong>{assistant&&message.model&&<span className="chat-model-tag" title={message.model}>{message.model}</span>}</div>
     <div className={"chat-content "+(assistant?"chat-markdown":"chat-user-text")}>
       {assistant?<ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
         pre:({children})=><CodeBlock onCopy={onCopy}>{children}</CodeBlock>,

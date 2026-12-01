@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {commands,helpSections,slashMatches,isSlashInput,filterCommands,shortcutCommand} from "../src/ui/commands.ts";
-import {readHistory,saveSession,searchHistory} from "../src/ui/history.ts";
+import {readHistory,saveSession,searchHistory,recentChatContext} from "../src/ui/history.ts";
 
 test("exactly seven unique commands share menu, slash, and shortcut mappings",()=>{
   assert.deepEqual(commands.map(c=>c.id),["new","model","settings","history","workspace","tools","help"]);
@@ -62,4 +62,12 @@ test("desktop question-mark button opens the same Help panel as the slash and ke
   assert.match(app,/case "help": setPalette\("help"\)/);
   assert.match(css,/\.app-help-trigger\{position:fixed;top:14px;right:18px/);
   assert.equal(slashMatches("/help")[0].id,"help");
+});
+
+test("failed requests and their prompts are excluded from future model context including old Ollama errors",()=>{
+  const valid=[{role:"user",content:"hello"},{role:"assistant",content:"hi"}];
+  const messages=[...valid,{role:"user",content:"failed"},{role:"assistant",content:"Ollama Cloud could not complete the chat request. Check model availability and retry."},{role:"user",content:"retry"},{role:"assistant",content:"HTTP 402",failed:true},{role:"user",content:"cancelled"}];
+  assert.deepEqual(recentChatContext(messages),valid);
+  const history=readHistory([{id:"test",title:"chat",updatedAt:1,messages}]);
+  assert.equal(history[0].messages[3].failed,true);assert.equal(history[0].messages[5].failed,true);
 });
