@@ -1,9 +1,10 @@
-import { VoiceTools } from "./VoiceTools";
+import { VoiceTools, type Conversation } from "./VoiceTools";
 import { readPdf } from "./readPdf";
 import { useEffect, useRef, useState } from "react";
 import { bridgeRequest, filePayload, type Source } from "./tools";
 
-export function ToolsPanel({ token, setToken, sources, setSources, archiveFile, reply, insert }: {
+export function ToolsPanel({ token, setToken, sources, setSources, archiveFile, reply, insert, conversation }: {
+  conversation: Conversation;
   reply: string; insert: (text: string) => void;
   token: string; setToken: (value: string) => void; sources: Source[]; setSources: (value: Source[]) => void; archiveFile: (file:File)=>Promise<void>;
 }) {
@@ -33,7 +34,7 @@ export function ToolsPanel({ token, setToken, sources, setSources, archiveFile, 
   return <div className="term-settings source-tools">
     <div className="provider-heading"><strong>Local tools & sources</strong><span className={"provider-status" + (connected ? " online" : "")}>{connected ? "● Connected" : "○ Not connected"}</span></div>
     <p className="term-settings-note">Extract documents, images, public websites and GitHub repositories on your computer. Selected excerpts are included in your next AI request, even for text-only models.</p>
-    <VoiceTools reply={reply} insert={insert}/>
+    <VoiceTools conversation={conversation} reply={reply} insert={insert}/>
     <div className="source-tool-card">
       <label>Read a text PDF in this browser
         <input type="file" accept=".pdf,application/pdf" disabled={busy || sources.length >= 6} onChange={async e => {
@@ -61,8 +62,9 @@ export function ToolsPanel({ token, setToken, sources, setSources, archiveFile, 
     <button type="button" className="term-settings-connect" disabled={busy || !token.trim()} onClick={() => void run()}>{busy ? "Working…" : "Test connection"}</button>
     <div className="source-tool-card">
       <label>Web search<input type="search" maxLength={300} placeholder="Search the web…" value={query} disabled={busy} onChange={e => setQuery(e.target.value)}/></label>
-      <small>The companion sends only this query to DuckDuckGo. Up to five snippets and URLs will be attached to this chat.</small>
-      <button type="button" disabled={busy || !token.trim() || !query.trim() || sources.length >= 6} onClick={() => void run({kind:"search", query:query.trim()})}>Search and attach results</button>
+      <small>Choose DuckDuckGo or English Wikipedia. Only your search query goes to the chosen service. Up to five snippets and URLs will be attached to this chat.</small>
+      <button type="button" disabled={busy || !token.trim() || !query.trim() || sources.length >= 6} onClick={() => void run({kind:"search", query:query.trim()})}>Search DuckDuckGo</button>
+      <button type="button" disabled={busy || !token.trim() || !query.trim() || sources.length >= 6} onClick={() => void run({kind:"wikipedia", query:query.trim()})}>Search Wikipedia</button>
     </div>
     <div className="source-tool-card">
       <strong>Read files & images</strong><small>PDF, text, code or image OCR · maximum 10 MB</small>

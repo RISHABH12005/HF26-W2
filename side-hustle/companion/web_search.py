@@ -38,3 +38,27 @@ def search_web(query, lookup=None):
         raise ValueError("No usable results. Try a different query.")
     return {"kind": "website", "label": "Search: " + query[:90],
             "text": "\n\n".join(results), "truncated": False}
+
+
+def search_wikipedia(query):
+    """Separate opt-in provider. Do not silently forward failed private searches."""
+    import json
+    import html
+    import re
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+
+    def lookup(text, **_):
+        args = urlencode({"action": "query", "list": "search", "srsearch": text, "format": "json"})
+        request = Request("https://en.wikipedia.org/w/api.php?" + args,
+                          headers={"User-Agent": "SideHustle/1.0 (https://github.com/RISHABH12005/HF26-W2)"})
+        with urlopen(request, timeout=12) as response:
+            items = json.loads(response.read(500_000))["query"]["search"]
+        for item in items[:5]:
+            yield {"title": item["title"],
+                   "href": "https://en.wikipedia.org/?curid=" + str(int(item["pageid"])),
+                   "body": html.unescape(re.sub(r"<[^>]+>", "", item.get("snippet", "")))}
+
+    source = search_web(query, lookup)
+    source["label"] = "Wikipedia: " + query.strip()[:90]
+    return source

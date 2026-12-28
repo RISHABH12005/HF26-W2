@@ -11,7 +11,8 @@ type Recognition = {
 };
 type Engine = new () => Recognition;
 
-export function VoiceTools({reply, insert}: {reply: string; insert: (text: string) => void}) {
+export type Conversation = {model:string; ask:(text:string)=>Promise<string|undefined>; stop:()=>void};
+export function VoiceTools({reply, insert, conversation}: {conversation:Conversation; reply: string; insert: (text: string) => void}) {
   const [lang, setLang] = useState("hi-IN");
   const [remote, setRemote] = useState(false);
   const [mode, setMode] = useState<"idle"|"listen"|"read">("idle");
@@ -19,7 +20,21 @@ export function VoiceTools({reply, insert}: {reply: string; insert: (text: strin
   const [draft, setDraft] = useState("");
   const mic = useRef<Recognition|null>(null);
   const speech = useRef<SpeechSynthesisUtterance|null>(null);
+  const current = useRef(conversation);
+  current.current = conversation;
+  const session = useRef(0);
+  const running = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [phase,setPhase] = useState("");
+  const [heard,setHeard] = useState("");
+  const [spoken,setSpoken] = useState("");
   function cancel() {
+    session.current++;
+    if(running.current) {
+      running.current=false;
+      current.current.stop();
+      dialog.current?.close();
+    }
     const active = mic.current;
     mic.current = null;
     active?.abort();
@@ -28,7 +43,69 @@ export function VoiceTools({reply, insert}: {reply: string; insert: (text: strin
       window.speechSynthesis.cancel();
     }
   }
-  useEffect(() => cancel, []);
+  useEffect(() => {
+    window.speechSynthesis?.getVoices();
+    const hide=()=>{if(document.hidden){cancel();setMode("idle");}};
+    document.addEventListener("visibilitychange",hide);
+    return ()=>{document.removeEventListener("visibilitychange",hide);cancel();};
+  },[]);
+  function end(message="Conversation ended.") {
+    cancel();setMode("idle");setStatus(message);
+  }
+  function startChat(){
+    const browser=window as Window & {SpeechRecognition?:Engine; webkitSpeechRecognition?:Engine};
+    const Recognizer=browser.SpeechRecognition||browser.webkitSpeechRecognition;
+    const synth=window.speechSynthesis;
+    const voice=synth?.getVoices().find(v=>v.localService && v.lang.split(/[-_]/)[0]===lang.slice(0,2));
+    if(!Recognizer)return setStatus("This browser does not support dictation.");
+    if(!voice)return setStatus("Install a local voice for the selected language and retry.");
+    const ticket=++session.current;
+    const active=()=>ticket===session.current && running.current;
+    const listenAgain=()=>{
+      if(!active())return;
+      try{
+        const rec=new Recognizer();
+        if(!remote && !("processLocally" in rec))return end("On-device recognition unavailable. Check browser language packs.");
+        if(!remote)rec.processLocally=true;
+        rec.lang=lang;
+        mic.current=rec;
+        setPhase("Listening…");
+        let text="";
+        rec.onresult=e=>{if(active() && mic.current===rec)text=e.results[0][0].transcript.trim();};
+        rec.onerror=e=>{if(active() && mic.current===rec)end("Microphone: "+e.error+". Check permission and language support.");};
+        rec.onend=async()=>{
+          if(!active() || mic.current!==rec)return;
+          mic.current=null;
+          if(!text)return end("No speech detected. Start again when ready.");
+          if(!current.current.model)return end("Reconnect your model.");
+          setHeard(text);setSpoken("");setPhase("Thinking…");
+          try{
+            const answer=await current.current.ask(text);
+            if(!active())return;
+            if(!answer)return end("No reply. Check your chat and connection.");
+            setSpoken(answer);setPhase("Speaking…");
+            const parts=answer.match(/[\s\S]{1,170}(?:\s|$)|[\s\S]{1,170}/gu)||[];
+            const next=()=>{
+              if(!active())return;
+              const part=parts.shift();
+              if(!part){window.setTimeout(listenAgain,350);return;}
+              const line=new SpeechSynthesisUtterance(part);
+              speech.current=line;line.lang=voice.lang;line.voice=voice;
+              line.onend=()=>{if(active() && speech.current===line){speech.current=null;next();}};
+              line.onerror=()=>{if(active())end("Local speech playback failed.");};
+              synth.speak(line);
+            };
+            next();
+          }catch{if(active())end("Conversation stopped. Check model and audio settings.");}
+        };
+        rec.start();
+      }catch{end("Could not start the microphone.");}
+    };
+    setStatus("");setHeard("");setSpoken("");
+    running.current=true;
+    dialog.current?.showModal();
+    listenAgain();
+  }
   function listen() {
     const browser = window as Window & {SpeechRecognition?: Engine; webkitSpeechRecognition?: Engine};
     const EngineClass = browser.SpeechRecognition || browser.webkitSpeechRecognition;
@@ -86,6 +163,17 @@ export function VoiceTools({reply, insert}: {reply: string; insert: (text: strin
     </> : <button type="button" onClick={() => {cancel(); setMode("idle");}}>{mode === "read" ? "Stop playback" : "Listening… Cancel"}</button>}
     {draft && <><label>Review transcript<textarea value={draft} onChange={e => setDraft(e.target.value)}/></label>
       <button type="button" disabled={mode !== "idle" || !draft.trim()} onClick={() => insert(draft.trim())}>Insert into chat draft</button></>}
+    <small>Conversation sends each transcript and chat context to the selected model automatically. Remote providers receive this text. Playback uses a local voice.</small>
+    <button type="button" disabled={mode!=="idle" || !conversation.model} onClick={startChat}>{conversation.model ? "Start conversation" : "Connect a model to talk"}</button>
+    <dialog ref={dialog} aria-label="Voice conversation" onCancel={e=>{e.preventDefault();end();}}
+      onKeyDown={e=>e.stopPropagation()} style={{background:"#17191e",color:"#fafafa",border:"1px solid #626775",borderRadius:18,padding:24,width:"min(440px,80vw)"}}>
+      <small>{conversation.model} · {lang}</small>
+      <h2 role="status">{phase}</h2>
+      <div style={{maxHeight:"45vh",overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
+        {heard && <p>{heard}</p>}{spoken && <p>{spoken}</p>}
+      </div>
+      <button type="button" onClick={()=>end()}>End conversation</button>
+    </dialog>
     <small role="status">{status}</small>
   </div>;
 }

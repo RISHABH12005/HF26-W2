@@ -9,7 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from tools import extract, compatible, ollama_native
-from web_search import search_web
+from web_search import search_web, search_wikipedia
 
 MAX_BODY = 14_000_000
 
@@ -81,7 +81,12 @@ def handler(origins, token):
                 if self.path == "/health":
                     result = {"ok": True}
                 elif self.path == "/extract":
-                    result = search_web(data.get("query")) if data.get("kind") == "search" else extract(data)
+                    if data.get("kind") == "search":
+                        result = search_web(data.get("query"))
+                    elif data.get("kind") == "wikipedia":
+                        result = search_wikipedia(data.get("query"))
+                    else:
+                        result = extract(data)
                 elif self.path.startswith("/ollama/"):
                     result = ollama_native(data, self.path.rsplit("/", 1)[-1], cancelled if watcher else None)
                 else:

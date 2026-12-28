@@ -1,3 +1,4 @@
+import { readSavedApi, type SavedApi } from "./saved-api.ts";
 import { cleanProviderLabel, isOllamaCloudEndpoint } from "./custom-provider.ts";
 import { createStorageKey, decryptStorage, encryptStorage, encryptedEnvelope, PasswordRequiredError, type StorageKey } from "./storage-crypto.ts";
 import { fileKind, MAX_IMPORT_BYTES, MAX_TEXT_BYTES, type WorkspaceFile } from "./workspace-files.ts";
@@ -16,6 +17,7 @@ export type DeviceData = {
   settings: SavedSettings; activeId: string; sources: Source[];
   sessionSources: Record<string, Source[]>;
   deletionProtected?: boolean;
+  savedApi?: SavedApi;
 };
 const FILE = "side-hustle-data.json";
 const OPTIONS = {mode:"readwrite"} as const;
@@ -113,7 +115,10 @@ export class DeviceStore {
       if(encryptedEnvelope(parsed)){
         if(password===undefined)throw new PasswordRequiredError();
         const unlocked=await decryptStorage(parsed,password);
-        data=decodeData(JSON.parse(unlocked.text));
+        const decrypted=JSON.parse(unlocked.text);
+        data=decodeData(decrypted);
+        const saved=readSavedApi(decrypted.savedApi);
+        if(saved)data.savedApi=saved;
         this.storageKey=unlocked.storage;
       }else{
         if(requireEncrypted)throw Error("The encrypted file has changed. Nothing was overwritten.");
@@ -138,10 +143,12 @@ export class DeviceStore {
   }
   save(data:DeviceData) {
     const safe=decodeData(data);
+    const saved=this.storageKey && readSavedApi(data.savedApi);
+    if(saved)safe.savedApi=saved;
     const plain=JSON.stringify(safe,null,2);
     return this.enqueue(async()=>{
       await this.check();
-      if(this.requireEncryption&&!this.storageKey)throw Error("Set a password before saving local data.");
+      if((this.requireEncryption||saved)&&!this.storageKey)throw Error("Set a password before saving local data.");
       const serialized=this.storageKey?await encryptStorage(plain,this.storageKey):plain;
       await this.check();
       if(this.previous!==serialized)await this.commit(serialized);
