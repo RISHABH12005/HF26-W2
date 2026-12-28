@@ -1,7 +1,10 @@
+import { VoiceTools } from "./VoiceTools";
+import { readPdf } from "./readPdf";
 import { useEffect, useRef, useState } from "react";
 import { bridgeRequest, filePayload, type Source } from "./tools";
 
-export function ToolsPanel({ token, setToken, sources, setSources, archiveFile }: {
+export function ToolsPanel({ token, setToken, sources, setSources, archiveFile, reply, insert }: {
+  reply: string; insert: (text: string) => void;
   token: string; setToken: (value: string) => void; sources: Source[]; setSources: (value: Source[]) => void; archiveFile: (file:File)=>Promise<void>;
 }) {
   const mounted = useRef(true);
@@ -10,6 +13,7 @@ export function ToolsPanel({ token, setToken, sources, setSources, archiveFile }
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
   const [url, setUrl] = useState("");
   const [kind, setKind] = useState<"website" | "github">("website");
   async function run(payload?: object) {
@@ -29,6 +33,24 @@ export function ToolsPanel({ token, setToken, sources, setSources, archiveFile }
   return <div className="term-settings source-tools">
     <div className="provider-heading"><strong>Local tools & sources</strong><span className={"provider-status" + (connected ? " online" : "")}>{connected ? "● Connected" : "○ Not connected"}</span></div>
     <p className="term-settings-note">Extract documents, images, public websites and GitHub repositories on your computer. Selected excerpts are included in your next AI request, even for text-only models.</p>
+    <VoiceTools reply={reply} insert={insert}/>
+    <div className="source-tool-card">
+      <label>Read a text PDF in this browser
+        <input type="file" accept=".pdf,application/pdf" disabled={busy || sources.length >= 6} onChange={async e => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (!file) return;
+          setBusy(true); setError("");
+          try {
+            const source = await readPdf(file);
+            if (mounted.current) setSources([...sources, source]);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not open PDF.");
+          } finally { setBusy(false); }
+        }}/>
+      </label>
+      <small>Up to 10 MB, 100 pages or 60,000 characters. Only text is attached. Cloud chats send selected excerpts to the provider.</small>
+    </div>
     <details className="provider-help"><summary>Start the local companion</summary>
       <p>Clone the repository and open its side-hustle folder. Install Python 3.10+, Tesseract (for images and scanned PDFs), and run:</p>
       <code>python -m pip install -r companion/requirements.txt</code>
@@ -37,6 +59,11 @@ export function ToolsPanel({ token, setToken, sources, setSources, archiveFile }
     </details>
     <label>Companion session token<input type="password" autoComplete="off" disabled={busy} value={token} onChange={e => { setToken(e.target.value); setConnected(false); }} placeholder="Paste token from your terminal" /></label>
     <button type="button" className="term-settings-connect" disabled={busy || !token.trim()} onClick={() => void run()}>{busy ? "Working…" : "Test connection"}</button>
+    <div className="source-tool-card">
+      <label>Web search<input type="search" maxLength={300} placeholder="Search the web…" value={query} disabled={busy} onChange={e => setQuery(e.target.value)}/></label>
+      <small>The companion sends only this query to DuckDuckGo. Up to five snippets and URLs will be attached to this chat.</small>
+      <button type="button" disabled={busy || !token.trim() || !query.trim() || sources.length >= 6} onClick={() => void run({kind:"search", query:query.trim()})}>Search and attach results</button>
+    </div>
     <div className="source-tool-card">
       <strong>Read files & images</strong><small>PDF, text, code or image OCR · maximum 10 MB</small>
       <label>Optional local vision-model name<input value={visionModel} disabled={busy} onChange={e => setVisionModel(e.target.value)} placeholder="Leave blank for text OCR" /></label>
@@ -55,7 +82,7 @@ export function ToolsPanel({ token, setToken, sources, setSources, archiveFile }
     <div className="provider-heading"><strong>Attached sources ({sources.length}/6)</strong>{sources.length > 0 && <button type="button" disabled={busy} onClick={() => setSources([])}>Clear all</button>}</div>
     {!sources.length && <p className="term-settings-note">No sources attached yet.</p>}
     {sources.map(s => <div className="source-tool-card" key={s.id}><strong>{s.label}</strong><small>{s.text.length.toLocaleString()} extracted characters{s.truncated ? " · truncated" : ""}</small><details><summary>View extracted text</summary><pre>{s.text.slice(0, 4000)}{s.text.length > 4000 ? "…" : ""}</pre></details><button type="button" disabled={busy} onClick={() => setSources(sources.filter(x => x.id !== s.id))}>Remove</button></div>)}
-    <p className="term-settings-note">Extracted sources are saved with your local chats; imported files are copied to the selected folder’s attachments directory. Local models receive them locally; cloud or remote API models receive the selected excerpts. OCR reads text, not visual objects. GitHub tools are read-only and public-only.</p>
+    <p className="term-settings-note">Extracted sources are saved with your local chats; companion file uploads are copied to the selected folder’s attachments directory. Local models receive them locally; cloud or remote API models receive the selected excerpts. OCR reads text, not visual objects. GitHub tools are read-only and public-only.</p>
   </div>;
 }
 
