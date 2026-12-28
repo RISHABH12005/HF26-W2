@@ -151,7 +151,6 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
     synth.speak(line);
   }
   return <div className="source-tool-card">
-    <strong>Voice</strong>
     <label>Language<select value={lang} disabled={mode !== "idle"} onChange={e => {setLang(e.target.value); setStatus("");}}>
       <option value="hi-IN">हिन्दी</option><option value="en-IN">English</option>
     </select></label>

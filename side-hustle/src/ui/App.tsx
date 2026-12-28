@@ -239,6 +239,7 @@ export default function App() {
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
   const workspaceBusy=loadingFiles || savingFile || importing || deleting || transferring;
+  const [quickVoice,setQuickVoice]=useState(false);
   const [palette, setPalette] = useState<"commands" | "models" | "settings" | "search" | "files" | "tools" | "help" | null>(null);
   useEffect(()=>{if(palette!=="files")void fileSaves.flush();},[palette,fileSaves]);
   const [query, setQuery] = useState("");
@@ -279,6 +280,11 @@ export default function App() {
   }
   snapshotRef.current = snapshot();
   function openStorage() { setSettingsTab("storage"); setPalette("settings"); }
+  function openVoice(){
+    if(!requireStorage())return;
+    if(!provider || !model){setSettingsTab("connection");setPalette("settings");return;}
+    setQuickVoice(true);setPalette("tools");
+  }
   function requireStorage() {
     if (storageReady) return true;
     openStorage(); return false;
@@ -692,7 +698,7 @@ export default function App() {
       case "settings": setPalette("settings"); break;
       case "history": setHistoryQuery(""); setDeleteHistoryId(""); setPalette("search"); break;
       case "workspace": openFiles(); break;
-      case "tools": if(requireStorage()) setPalette("tools"); break;
+      case "tools": setQuickVoice(false); if(requireStorage()){setQuickVoice(false); setPalette("tools");} break;
       case "help": setPalette("help"); break;
     }
   }
@@ -1083,13 +1089,13 @@ export default function App() {
   return <div className="terminal-app">
     {!palette && <button type="button" className="app-help-trigger" onClick={()=>runCommand("help")} title="Help & shortcuts (Alt+7)" aria-label="Help and shortcuts"><CircleHelp size={20} aria-hidden="true"/></button>}
     <main className="term-main">
-      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
+      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onVoice={openVoice} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={changeInput} onKeyDown={handleComposerKeyDown} onVoice={openVoice} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget && !storageBusy) setPalette(null); }}><section className={"term-palette" + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
-      {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools & sources" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
+      {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? (quickVoice ? "Voice chat" : "Tools & sources") : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><span className="term-command-icon">{c.icon}</span><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><span className="term-command-icon">◇</span><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
-      {palette === "tools" && <ToolsPanel
+      {palette === "tools" && <ToolsPanel quickVoice={quickVoice}
         conversation={{model:provider && storageReady ? model : "", ask:text=>send(text,true), stop:()=>{if(generation.current.running)handleGenerationEscape();}}}
         reply={[...messages].reverse().find(m => m.role === "assistant" && !m.failed)?.content || ""}
         insert={text => { changeInput(input ? input + " " + text : text); setPalette(null); }}
@@ -1106,14 +1112,14 @@ export default function App() {
               <label>Companion session token (optional)<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={event => { resetConnection(); setBridgeToken(event.target.value); }} placeholder="From the local companion terminal" /></label>
               <p>When a token is provided, the app uses the companion instead of browser-to-Ollama CORS. Local desktop mode uses its same-origin connection first.</p>
               <code>{`python companion/bridge.py --origin "${window.location.origin}"`}</code>
-              <button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Open companion setup</button>
+              <button type="button" onClick={() => {if(requireStorage()){setQuickVoice(false); setPalette("tools");}}}>Open companion setup</button>
             </details>
           </> : <>
             <label>API key or base URL<input disabled={connecting||sending||storageBusy} type="password" autoComplete="off" spellCheck={false} value={providerApiKey} onChange={event=>editApiInput(event.target.value)} onPaste={event=>{const value=event.clipboardData.getData("text").trim();if(isApiUrl(value)){event.preventDefault();applyApiUrl(value);}}} onBlur={()=>{if(isApiUrl(providerApiKey))applyApiUrl(providerApiKey);}} onKeyDown={event=>{if(event.key==="Enter"&&isApiUrl(providerApiKey)){event.preventDefault();applyApiUrl(providerApiKey);}}} placeholder={apiDestination?"Paste key to connect, or a new URL":"Paste API key or https://…"} /></label>
             {apiDestination ? <div className="device-address api-detected"><div><span className="api-detected-label">{destinationInferred?"Automatically detected":"API destination"}</span><strong>{apiDestination.label}</strong><code>{apiDestination.base}</code></div><button type="button" disabled={connecting||sending||storageBusy} onClick={clearApiDestination}>Change</button></div> : providerApiKey.trim()&&!isApiUrl(providerApiKey) ? <label>Provider name or base URL<input value={destinationDraft} autoComplete="off" disabled={connecting||sending||storageBusy} onChange={event=>setDestinationDraft(event.target.value)} onBlur={()=>applyManualDestination(destinationDraft)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();applyManualDestination(destinationDraft);}}} placeholder="Provider name or https://api.example.com/v1"/><small className="term-settings-note">This key doesn't identify a unique API. Enter its provider or exact base URL.</small></label> : null}
             {keyMismatch&&<p className="connection-issue" role="alert">This key suggests {suggestedDestination?.label}, not the selected endpoint. Change the destination and paste the key again.</p>}
             <p className="term-settings-note">{apiDestination?compatibleEndpoint(apiDestination.base).loopback?"Local server: a key is optional.":"Verify the destination before connecting.":"The provider and URL are detected from recognizable keys or a pasted API URL."}</p>
-            {store?.encrypted ? <>
+            {store?.encrypted ? <details className="provider-help"><summary>Remember API · {savedApi ? "Saved" : rememberApi ? "On" : "Off"}</summary>
               <label><input type="checkbox" style={{width:"auto"}} checked={rememberApi} disabled={connecting||sending||storageBusy} onChange={e=>setRememberApi(e.target.checked)}/> Remember the last successful API connection in this encrypted folder</label>
               {savedApi && <div className="term-settings-actions">
                 <button type="button" disabled={connecting||sending||storageBusy} onClick={()=>restoreApi(savedApi)}>Restore {savedApi.label}</button>
@@ -1122,9 +1128,9 @@ export default function App() {
                   setRememberApi(false);setSavedApi(undefined);
                 }}>Forget saved API</button>
               </div>}
-            </> : <small>Unlock a folder before connecting to remember an API key.</small>}
+            </details> : <small>Unlock a folder before connecting to remember an API key.</small>}
             {providerKind==="ollama-cloud"&&<p className="term-settings-note">Ollama Cloud uses a secure request through this website to Ollama. No local app or companion required.</p>}
-            {providerKind==="compatible"&&apiDestination&&<details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()) setPalette("tools");}}>Local companion setup</button></details>}
+            {providerKind==="compatible"&&apiDestination&&<details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()){setQuickVoice(false); setPalette("tools");}}}>Local companion setup</button></details>}
           </>}
           <div className="term-settings-actions">
             <button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!local && !canConnectApi(apiDestination,providerApiKey))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, Command, Copy, History, LoaderCircle, MessageSquare, Plus, Square, UserRound, Sparkles } from "lucide-react";
+import { Mic, ArrowDown, ArrowUp, Check, Command, Copy, History, LoaderCircle, MessageSquare, Plus, Square, UserRound, Sparkles } from "lucide-react";
 import { Children, isValidElement, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type ReactElement, type RefObject } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -7,12 +7,12 @@ import { isFailedMessage, type Message } from "./history";
 type CopyAction = (text:string)=>Promise<boolean>;
 type ComposerProps = {
   input:string; inputRef:RefObject<HTMLTextAreaElement>; onChange:(value:string)=>void;
-  onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void; onSend:()=>void;
+  onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void; onVoice:()=>void; onSend:()=>void;
   onCommands:()=>void; onInterrupt:()=>void;
   sending:boolean; busy:boolean; generationStatus:string; slashMenu:ReactNode;
 };
 
-export function ChatComposer({input,inputRef,onChange,onKeyDown,onSend,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
+export function ChatComposer({input,inputRef,onChange,onKeyDown,onVoice,onSend,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
   return <form className="term-composer welcome-composer chat-composer" onSubmit={event=>{event.preventDefault();if(input.trim()&&!busy)onSend();}}>
     {slashMenu}
     <label className="welcome-sr-only" htmlFor="chat-message">Message My AI</label>
@@ -20,7 +20,7 @@ export function ChatComposer({input,inputRef,onChange,onKeyDown,onSend,onCommand
     <div className="term-input-bottom welcome-controls">
       <div className="welcome-control-spacer"/>
       <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={17}/></button>
-      {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
+      {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:!input.trim()?<button type="button" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={onVoice}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
     </div>
   </form>;
 }

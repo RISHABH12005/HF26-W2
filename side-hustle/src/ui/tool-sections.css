@@ -1,0 +1,26 @@
+.source-tools .tool-section {
+  width:100%; min-width:0; flex:none;
+  border-bottom:1px solid #35353d;
+}
+.tool-section > summary {
+  display:flex; align-items:center; gap:10px; min-height:44px;
+  font-size:14px; cursor:pointer; list-style:none;
+}
+.tool-section > summary::-webkit-details-marker {display:none}
+.tool-section > summary svg:last-child {margin-left:auto; color:#aaa}
+.tool-section[open] > summary svg:last-child {transform:rotate(180deg)}
+.tool-section > summary:hover, .tool-section[open] > summary {color:var(--accent)}
+.tool-section > summary:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.source-tools .tool-section > .source-tool-card {
+  padding:4px 0 14px; border:0; background:transparent;
+  grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere;
+}
+.source-tools .tool-section > small {display:block; color:#bbb; margin-bottom:10px}
+.source-tools .tool-section > :is(label,button,details) {margin-bottom:12px}
+.source-tools .tool-section :is(textarea,input,select) {width:100%;min-width:0;box-sizing:border-box}
+.source-tools .tool-section textarea {background:#101115;color:inherit;padding:8px;border:1px solid #393a42;border-radius:6px}
+.source-tools .tool-section label:has(input[type=checkbox]) {flex-direction:row;align-items:center}
+.source-tools .tool-section input[type=checkbox] {flex:none; height:16px;accent-color:var(--accent)}
+.source-tools .tool-section button {border:1px solid #393a42;border-radius:6px;padding:8px 12px;color:inherit;background:#191a1f;cursor:pointer}
+.source-tools .tool-section button:disabled {opacity:.55;cursor:default}
+.source-tools .tool-section button:enabled:hover {border-color:var(--accent)}

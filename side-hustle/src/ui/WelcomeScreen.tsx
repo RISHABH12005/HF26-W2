@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, Command, Cpu } from "lucide-react";
+import { Mic, ArrowUp, ChevronDown, Command, Cpu } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 type Props = {
@@ -6,7 +6,7 @@ type Props = {
   inputRef:RefObject<HTMLTextAreaElement>;
   onChange:(value:string)=>void;
   onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void;
-  onSend:()=>void;
+  onVoice:()=>void; onSend:()=>void;
   onSelectModel:(model:string)=>void;
   models:readonly {id:string;label:string}[];
   onModel:()=>void;
@@ -20,7 +20,7 @@ type Props = {
   slashMenu:ReactNode;
 };
 
-export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelectModel,models,onModel,onCommands,onStorage,model,storageReady,storageLocked,storageSetup,busy,slashMenu}:Props) {
+export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onVoice,onSend,onSelectModel,models,onModel,onCommands,onStorage,model,storageReady,storageLocked,storageSetup,busy,slashMenu}:Props) {
   return <section className="term-welcome welcome-redesigned" aria-labelledby="welcome-title">
     <div className="welcome-hero">
       <div className="welcome-mark" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 48 48" fill="none"><path d="M24 3.5 43 14.5v19L24 44.5 5 33.5v-19L24 3.5Z" stroke="currentColor" strokeOpacity=".45" strokeWidth="1.5"/><path d="M24 11v26M11 17.5 37 30.5M37 17.5 11 30.5" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.4" strokeLinecap="round"/><path d="M24 17.5 29.6 27h-11.2L24 17.5Z" fill="currentColor"/><circle cx="24" cy="24" r="3" fill="currentColor"/></svg></div>
@@ -40,7 +40,7 @@ export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onSend,onSelect
         </label>:<button type="button" className="welcome-control welcome-model" onClick={onModel} disabled={busy} title="Connect a provider and choose a model" aria-label="Choose AI model"><Cpu size={16}/><span>Choose model</span><ChevronDown size={13}/></button>}
         <div className="welcome-control-spacer"/>
         <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={18}/></button>
-        <button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>
+        {!input.trim()?<button type="button" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={onVoice}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>}
       </div>
     </form>
     {!storageReady&&<div className="term-provider-note">{storageLocked?"Your local data is locked":storageSetup?"Password encryption required":"Choose where to save your data"} <button type="button" onClick={onStorage}>{storageLocked?"Unlock →":storageSetup?"Set password →":"Select folder →"}</button></div>}
