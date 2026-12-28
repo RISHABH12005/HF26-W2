@@ -1,3 +1,4 @@
+import type {fileEvents} from "./ToolsPanel";
 import { Mic, ArrowDown, ArrowUp, Check, Command, Copy, History, LoaderCircle, MessageSquare, Plus, Square, UserRound, Sparkles } from "lucide-react";
 import { Children, isValidElement, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type ReactElement, type RefObject } from "react";
 import ReactMarkdown from "react-markdown";
@@ -6,21 +7,22 @@ import { isFailedMessage, type Message } from "./history";
 
 type CopyAction = (text:string)=>Promise<boolean>;
 type ComposerProps = {
-  input:string; inputRef:RefObject<HTMLTextAreaElement>; onChange:(value:string)=>void;
+  tools:{listening:boolean;button:ReactNode;events:ReturnType<typeof fileEvents>;active:string}; input:string; inputRef:RefObject<HTMLTextAreaElement>; onChange:(value:string)=>void;
   onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void; onVoice:()=>void; onSend:()=>void;
   onCommands:()=>void; onInterrupt:()=>void;
   sending:boolean; busy:boolean; generationStatus:string; slashMenu:ReactNode;
 };
 
-export function ChatComposer({input,inputRef,onChange,onKeyDown,onVoice,onSend,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
-  return <form className="term-composer welcome-composer chat-composer" onSubmit={event=>{event.preventDefault();if(input.trim()&&!busy)onSend();}}>
+export function ChatComposer({tools,input,inputRef,onChange,onKeyDown,onVoice,onSend,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
+  return <form {...tools?.events} className="term-composer welcome-composer chat-composer" onSubmit={event=>{event.preventDefault();if(input.trim()&&!busy)onSend();}}>
     {slashMenu}
     <label className="welcome-sr-only" htmlFor="chat-message">Message My AI</label>
-    <textarea id="chat-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder="Message My AI…" rows={2}/>
+    <textarea id="chat-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder={tools?.listening?"Listening…":tools?.active||"Message My AI…"} rows={2}/>
     <div className="term-input-bottom welcome-controls">
       <div className="welcome-control-spacer"/>
       <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={17}/></button>
-      {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:!input.trim()?<button type="submit" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
+      {tools?.button}
+      {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:tools?.listening?<button type="button" className="term-interrupt dictating" onClick={event=>{event.preventDefault();onVoice();}} aria-label="Stop dictation"><Mic size={18}/></button>:!input.trim()?<button type="submit" disabled={busy} aria-label="Dictate" title="Dictate" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
     </div>
   </form>;
 }
@@ -53,7 +55,8 @@ export function MessageCard({message,onCopy}:{message:Message;onCopy:CopyAction}
         table:({children})=><div className="chat-table-wrap"><table>{children}</table></div>
       }}>{message.content}</ReactMarkdown>:message.content}
     </div>
-    {assistant&&!!message.sources?.length&&<details className="chat-sources"><summary>Sources supplied · {message.sources.length}</summary><ul>{message.sources.map((source,index)=><li key={index}>{source}</li>)}</ul></details>}
+    {assistant&&!!message.sources?.length&&<details className="chat-sources"><summary>Sources supplied · {message.sources.length}</summary><ul>{message.sources.map((source,index)=><li key={index}>{source.split("\n").map((line,i)=>i && /^https?:\/\/[^\s]+$/i.test(line)
+      ? <div key={i}><a href={line} target="_blank" rel="noopener noreferrer">{line}</a></div> : line)}</li>)}</ul></details>}
     <div className="chat-message-actions"><CopyButton text={message.content} onCopy={onCopy}/></div>
   </article>;
 }

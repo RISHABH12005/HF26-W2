@@ -50,7 +50,7 @@ export function StorageSettings(p:Props){
       </section>
       <section className="storage-card">
         <div className="storage-card-head"><span className={"storage-card-icon"+(p.protectedFromDeletion?" secure":"")}>{p.protectedFromDeletion?<ShieldCheck size={21}/>:<ShieldOff size={21}/>}</span><div><strong>Deletion protection</strong><small>Prevent accidental deletion, moving or renaming in My AI.</small></div><button type="button" className="storage-switch" role="switch" aria-checked={p.protectedFromDeletion} aria-label="Deletion protection" disabled={p.busy||!p.ready} onClick={p.onToggleProtection}><span/></button></div>
-        <small>{p.protectedFromDeletion?"Protected · chat removal and workspace delete, cut, move and rename are blocked. Editing and adding files still work.":"Turn on to prevent accidental destructive actions."} This does not lock files in Windows File Explorer or other apps.</small>
+        <small>{p.protectedFromDeletion?"Workspace delete, cut, move and rename are blocked. Each chat deletion needs confirmation.":"Turn on to prevent accidental destructive actions."} This does not lock files in Windows File Explorer or other apps.</small>
       </section>
     </>}
     <section className="storage-card"><div className="storage-card-head"><span className="storage-card-icon"><ShieldOff size={20}/></span><div><strong>Physical folder protection</strong><small>Set by your operating system, not this website.</small></div><span className="storage-badge">OS only</span></div><small>Windows File Explorer and other apps can still delete files if the signed-in account has permission. Password encryption prevents reading the JSON, not deletion. Keep an encrypted copy in a separate backup location.</small></section>

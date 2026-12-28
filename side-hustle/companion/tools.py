@@ -160,6 +160,23 @@ def document(name, raw):
             if image.width * image.height > 20_000_000:
                 raise ValueError("Image is too large.")
             return ocr(image)
+    if extension == "docx":
+        # Read body text only. Do not resolve links, extract archives or run macros.
+        from zipfile import ZipFile, BadZipFile
+        from xml.etree import ElementTree
+        try:
+            with ZipFile(io.BytesIO(raw)) as package:
+                body = package.getinfo("word/document.xml")
+                if body.file_size > 4_000_000:
+                    raise ValueError("Word document text is too large.")
+                xml = package.read(body).decode("utf-8-sig")
+            if "<!DOCTYPE" in xml or "<!ENTITY" in xml or "\0" in xml:
+                raise ValueError("Unsupported Word XML.")
+            root = ElementTree.fromstring(xml)
+            return "\n".join("".join(t.text or "" for t in para.iterfind(".//{*}t"))
+                             for para in root.iterfind(".//{*}p"))
+        except (BadZipFile, KeyError, RuntimeError, ElementTree.ParseError, UnicodeError):
+            raise ValueError("Choose a valid, unencrypted DOCX file.") from None
     if extension == "pdf":
         from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(raw))
@@ -208,6 +225,10 @@ def vision_image(raw, model):
     match = next((entry for entry in installed if entry.get("name") == model or entry.get("model") == model), None)
     if not match or match.get("remote_host") or match.get("remote_model") or re.search(r"(?:^|[-:])cloud(?:$|[-:])", model, re.I):
         raise ValueError("Choose a locally installed vision model, not an Ollama Cloud model.")
+    metadata, _ = fetch_bytes("http://127.0.0.1:11434/api/show", local=True, method="POST",
+        headers={"Content-Type": "application/json"}, payload=json.dumps({"model": model}).encode())
+    if "vision" not in json.loads(metadata).get("capabilities", []):
+        raise ValueError("This model does not report vision support. Choose a vision model or leave blank for OCR.")
     with Image.open(io.BytesIO(raw)) as image:
         if image.width * image.height > 20_000_000:
             raise ValueError("Image is too large.")
@@ -219,7 +240,10 @@ def vision_image(raw, model):
         "images": [base64.b64encode(buf.getvalue()).decode()]}]}
     raw_response, _ = fetch_bytes("http://127.0.0.1:11434/api/chat", local=True, method="POST",
         headers={"Content-Type": "application/json"}, payload=json.dumps(body).encode(), timeout=120)
-    return json.loads(raw_response)["message"]["content"]
+    description = json.loads(raw_response)["message"]["content"].strip()
+    if not description:
+        raise ValueError("The local vision model returned no description.")
+    return description
 
 def extract(data):
     kind = data.get("kind")

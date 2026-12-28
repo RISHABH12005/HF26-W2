@@ -11,10 +11,9 @@ type Recognition = {
 };
 type Engine = new () => Recognition;
 
-export type Conversation = {model:string; ask:(text:string)=>Promise<string|undefined>; stop:()=>void};
+export type Conversation = {lang:string;setLang:(v:string)=>void;remote:boolean;setRemote:(v:boolean)=>void;model:string; ask:(text:string)=>Promise<string|undefined>; stop:()=>void};
 export function VoiceTools({reply, insert, conversation}: {conversation:Conversation; reply: string; insert: (text: string) => void}) {
-  const [lang, setLang] = useState("hi-IN");
-  const [remote, setRemote] = useState(false);
+  const {lang,setLang,remote,setRemote}=conversation;
   const [mode, setMode] = useState<"idle"|"listen"|"read">("idle");
   const [status, setStatus] = useState("");
   const [draft, setDraft] = useState("");
@@ -28,6 +27,16 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
   const [phase,setPhase] = useState("");
   const [heard,setHeard] = useState("");
   const [spoken,setSpoken] = useState("");
+  const [muted,setMuted]=useState(false);
+  function pause(){
+    session.current++;
+    const rec=mic.current;
+    mic.current=null;
+    rec?.abort();
+    if(speech.current){speech.current=null;window.speechSynthesis.cancel();}
+    current.current.stop();
+    setMuted(true);setPhase("Muted");
+  }
   function cancel() {
     session.current++;
     if(running.current) {
@@ -102,8 +111,8 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
       }catch{end("Could not start the microphone.");}
     };
     setStatus("");setHeard("");setSpoken("");
-    running.current=true;
-    dialog.current?.showModal();
+    setMuted(false);running.current=true;
+    if(!dialog.current?.open)dialog.current?.showModal();
     listenAgain();
   }
   function listen() {
@@ -155,14 +164,14 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
       <option value="hi-IN">हिन्दी</option><option value="en-IN">English</option>
     </select></label>
     <label><input type="checkbox" style={{width:"auto"}} checked={remote} disabled={mode !== "idle"}
-      onChange={e => setRemote(e.target.checked)}/> Allow browser recognition that may send audio online</label>
+      onChange={e => setRemote(e.target.checked)}/> Allow online recognition (audio may leave this device)</label>
     {mode === "idle" ? <>
       <button type="button" onClick={listen}>Dictate a message</button>
       <button type="button" onClick={read} disabled={!reply}>Read latest reply aloud</button>
     </> : <button type="button" onClick={() => {cancel(); setMode("idle");}}>{mode === "read" ? "Stop playback" : "Listening… Cancel"}</button>}
     {draft && <><label>Review transcript<textarea value={draft} onChange={e => setDraft(e.target.value)}/></label>
       <button type="button" disabled={mode !== "idle" || !draft.trim()} onClick={() => insert(draft.trim())}>Insert into chat draft</button></>}
-    <small>Conversation sends each transcript and chat context to the selected model automatically. Remote providers receive this text. Playback uses a local voice.</small>
+    <small>Conversation sends transcripts to your model. Playback stays local.</small>
     <button type="button" disabled={mode!=="idle" || !conversation.model} onClick={startChat}>{conversation.model ? "Start conversation" : "Connect a model to talk"}</button>
     <dialog ref={dialog} aria-label="Voice conversation" onCancel={e=>{e.preventDefault();end();}}
       onKeyDown={e=>e.stopPropagation()} style={{background:"#17191e",color:"#fafafa",border:"1px solid #626775",borderRadius:18,padding:24,width:"min(440px,80vw)"}}>
@@ -171,6 +180,8 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
       <div style={{maxHeight:"45vh",overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>
         {heard && <p>{heard}</p>}{spoken && <p>{spoken}</p>}
       </div>
+      <button type="button" aria-pressed={muted} onClick={muted?startChat:pause}>{muted?"Unmute":"Mute"}</button>
+      {!muted&&phase!=="Listening…"&&<button type="button" onClick={()=>{pause();startChat();}}>Interrupt & listen</button>}
       <button type="button" onClick={()=>end()}>End conversation</button>
     </dialog>
     <small role="status">{status}</small>

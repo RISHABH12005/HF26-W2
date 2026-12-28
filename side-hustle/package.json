@@ -14,6 +14,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",
     "@codemirror/view": "^6.44.2",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "codemirror": "^6.0.2",
     "express": "^5.1.0",
     "lucide-react": "^0.468.0",

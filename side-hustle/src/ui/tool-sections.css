@@ -30,6 +30,58 @@
     display:flex;position:absolute;bottom:10px;right:12px;
     padding:0;min-height:0;border:0;background:none;
   }
-  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt) {display:none}
-  .terminal-app .welcome-composer textarea[id] {padding-right:60px}
+  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt):not(.quick-tools) {display:none}
+  .terminal-app .welcome-composer textarea[id] {padding-right:102px}
 }
+.terminal-app .term-palette.compact-tools {width:min(100%,318px)}
+.terminal-app .tool-switches {gap:8px;overflow:auto}
+.terminal-app .tool-switches .tool-action,.terminal-app .term-settings .mini-switch {
+  display:flex;align-items:center;flex-direction:row;gap:8px;min-height:34px;
+  background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;width:100%;
+}
+.tool-action {position:relative}
+.terminal-app .tool-action input {position:absolute;inset:0;opacity:0;cursor:pointer}
+.tool-action:focus-within {outline:2px solid var(--accent)}
+.terminal-app .term-settings .mini-switch input[type=checkbox] {
+  appearance:none;flex:none;margin:0 0 0 auto;width:34px;min-width:34px;height:20px;min-height:20px;
+  border-radius:12px;border:none;background:#45414a;padding:3px;cursor:pointer;
+}
+.terminal-app .mini-switch input:before {content:"";display:block;width:14px;height:14px;border-radius:50%;background:#fff}
+.terminal-app .term-settings .mini-switch input:checked {background:var(--accent)}
+.terminal-app .mini-switch input:checked:before {transform:translateX(14px);background:#211916}
+.terminal-app .remember-api {display:grid;gap:5px;width:100%}
+.remember-api .term-settings-actions {flex-wrap:wrap}
+.tool-switches pre,.tool-switches summary,.chat-sources a {white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.tool-switches pre {max-height:150px;overflow:auto}
+.terminal-app .quick-tools[data-active=true],.chat-sources a {color:var(--accent)}
+.terminal-app .quick-tools[data-active=true] {background:#29201c}
+.terminal-app .source-tools label:has(input[type=checkbox]) {flex-direction:row;align-items:center}
+.terminal-app .source-tools input[type=checkbox] {min-height:16px;accent-color:var(--accent)}
+.terminal-app .term-overlay:has(.compact-tools) {background:transparent;backdrop-filter:none}
+.terminal-app .term-palette.compact-tools {box-shadow:0 10px 40px #0009}
+.terminal-app .tool-switches .term-settings-actions {justify-content:end}
+.terminal-app .tool-switches .term-settings-actions button {min-height:32px;padding:5px 16px}
+.terminal-app .tool-switches .tool-action:hover {color:var(--accent)}
+.terminal-app .tool-switches .tool-section > summary {display:list-item;list-style:disclosure-closed;line-height:36px;min-height:36px}
+.terminal-app .tool-switches .tool-section[open] > summary {list-style:disclosure-open}
+@supports (anchor-name:--tools) {
+  .terminal-app .quick-tools {anchor-name:--tools}
+  .terminal-app .term-palette.compact-tools {
+    position:fixed;position-anchor:--tools;bottom:max(12px,anchor(top, 10%) + 6px);
+    right:clamp(12px,anchor(right, 10%),100vw - 330px);
+    width:min(318px,100vw - 24px);max-height:calc(100dvh - anchor(bottom, 10%) - 65px)
+  }
+}
+
+.terminal-app .tool-switches .tool-section input[type=checkbox] {width:16px}
+.terminal-app .term-toast {pointer-events:none;overflow-wrap:anywhere}
+@media(max-height:520px) {
+  .terminal-app .term-palette.compact-tools {position:static;max-height:90dvh}
+}
+.terminal-app .model-mark {border:0;background:transparent;font-size:13px;font-weight:600}
+.model-mark img.mono {filter:brightness(0) invert(1)}
+.terminal-app .help-section summary {cursor:pointer;color:var(--accent);padding:6px 0}
+.terminal-app .welcome-controls .dictating {color:var(--accent);border:1px solid currentColor}
+.terminal-app .voice-options .source-tool-card {padding:0;border:0}
+.terminal-app .source-tools .source-tool-card button {border:1px solid #393a42;border-radius:8px;background:#202128;color:inherit;padding:9px;cursor:pointer}
+.terminal-app .source-tools .source-tool-card button:disabled {opacity:.55}

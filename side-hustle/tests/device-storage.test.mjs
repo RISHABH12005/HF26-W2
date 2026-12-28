@@ -284,3 +284,30 @@ test("saved Ollama Cloud custom endpoints migrate to the hosted integration with
   d.settings.compatibleUrl="https://ollama.com.evil.test/v1";
   assert.equal(decodeData(d).settings.provider,"compatible");
 });
+
+test("remembered connection survives lock and reload only in the encrypted envelope",async()=>{
+  const folder=new Dir(),store=new DeviceStore(folder);
+  const d=data(),base=d.settings.compatibleUrl,secret=crypto.randomUUID();
+  d.settings.provider="compatible";
+  d.settings.providerLabel="Local API";
+  d.savedApi={kind:"compatible",label:"Local API",secret,base,model:d.settings.model};
+  assert.equal(decodeData(d).savedApi,undefined);
+  await store.load();
+  await store.enableEncryption(d,password);
+  await store.save(d);
+  await store.lock();
+  const file=await folder.getFileHandle(dataFile);
+  const raw=await file.value.text();
+  assert.ok(!raw.includes(secret)&&!raw.includes(base));
+  const reopened=new DeviceStore(folder);
+  await assert.rejects(reopened.load("wrong-password",true));
+  assert.equal(await file.value.text(),raw);
+  const restored=await reopened.load(password,true);
+  assert.equal(restored.savedApi.base,base);
+  assert.equal(restored.savedApi.model,d.settings.model);
+  assert.ok(restored.savedApi.secret===secret);
+  delete restored.savedApi;
+  await reopened.save(restored);
+  await reopened.lock();
+  assert.equal((await new DeviceStore(folder).load(password,true)).savedApi,undefined);
+});

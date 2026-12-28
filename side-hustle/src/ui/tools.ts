@@ -52,7 +52,10 @@ export function retrieveSources(sources: Source[], question: string, limit = 9_0
     const block = `\n[S${chunk.index + 1}] ${label} (text offset ${chunk.offset})\n${chunk.text}\n`;
     if (text.length + block.length > limit) continue;
     text += block;
-    labels.add(`[S${chunk.index + 1}] ${label}`);
+    const links = chunk.source.kind==="website" && /^(Search|Wikipedia): /.test(label)
+      ? chunk.source.text.split("\n").filter(line=>/^https?:\/\/[^\s]+$/i.test(line)).slice(0,5)
+      : chunk.source.kind!=="file" && /^https?:/.test(chunk.source.label) ? [chunk.source.label] : [];
+    labels.add([`[S${chunk.index + 1}] ${label}`,...links].join("\n"));
   }
   return {text, labels: [...labels]};
 }
