@@ -20,7 +20,7 @@ export function ChatComposer({input,inputRef,onChange,onKeyDown,onVoice,onSend,o
     <div className="term-input-bottom welcome-controls">
       <div className="welcome-control-spacer"/>
       <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={17}/></button>
-      {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:!input.trim()?<button type="button" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={onVoice}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
+      {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:!input.trim()?<button type="submit" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
     </div>
   </form>;
 }

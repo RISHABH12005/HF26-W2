@@ -24,3 +24,12 @@
 .source-tools .tool-section button {border:1px solid #393a42;border-radius:6px;padding:8px 12px;color:inherit;background:#191a1f;cursor:pointer}
 .source-tools .tool-section button:disabled {opacity:.55;cursor:default}
 .source-tools .tool-section button:enabled:hover {border-color:var(--accent)}
+@media (min-width:651px) {
+  .terminal-app .welcome-composer {position:relative}
+  .terminal-app .welcome-composer .welcome-controls {
+    display:flex;position:absolute;bottom:10px;right:12px;
+    padding:0;min-height:0;border:0;background:none;
+  }
+  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt) {display:none}
+  .terminal-app .welcome-composer textarea[id] {padding-right:60px}
+}

@@ -40,7 +40,7 @@ export function WelcomeScreen({input,inputRef,onChange,onKeyDown,onVoice,onSend,
         </label>:<button type="button" className="welcome-control welcome-model" onClick={onModel} disabled={busy} title="Connect a provider and choose a model" aria-label="Choose AI model"><Cpu size={16}/><span>Choose model</span><ChevronDown size={13}/></button>}
         <div className="welcome-control-spacer"/>
         <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={18}/></button>
-        {!input.trim()?<button type="button" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={onVoice}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>}
+        {!input.trim()?<button type="submit" disabled={busy} aria-label="Voice chat" title="Voice chat" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>}
       </div>
     </form>
     {!storageReady&&<div className="term-provider-note">{storageLocked?"Your local data is locked":storageSetup?"Password encryption required":"Choose where to save your data"} <button type="button" onClick={onStorage}>{storageLocked?"Unlock →":storageSetup?"Set password →":"Select folder →"}</button></div>}
