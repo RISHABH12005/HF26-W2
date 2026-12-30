@@ -128,7 +128,7 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
         if (mic.current === rec) setDraft(e.results[0][0].transcript);
       };
       rec.onerror = e => {
-        if (mic.current === rec) setStatus("Dictation failed (" + e.error + "). Check microphone access and language packs.");
+        if (mic.current === rec) {mic.current=null;rec.abort();setMode("idle");setStatus("Dictation failed (" + e.error + "). Check microphone access and language packs.");}
       };
       rec.onend = () => {
         if (mic.current === rec) { mic.current = null; setMode("idle"); }
@@ -157,7 +157,7 @@ export function VoiceTools({reply, insert, conversation}: {conversation:Conversa
     setStatus("");
     speech.current = line;
     setMode("read");
-    synth.speak(line);
+    try{synth.speak(line);}catch{speech.current=null;setMode("idle");setStatus("Playback failed. Try a different voice language.");}
   }
   return <div className="source-tool-card">
     <label>Language<select value={lang} disabled={mode !== "idle"} onChange={e => {setLang(e.target.value); setStatus("");}}>

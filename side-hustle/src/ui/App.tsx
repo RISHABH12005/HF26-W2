@@ -5,9 +5,10 @@ import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, Loa
 import { cleanProviderLabel, compatibleEndpoint, customModels, customChat, providerUsageScope, detectKeyDestination, destinationFromInput, configuredDestination, canConnectApi, isApiUrl, type ApiDestination } from "./custom-provider";
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
-import { attachment, webPayload, type WebMode } from "./attachments";
+import { readAttachmentBatch, webPayload, type WebMode } from "./attachments";
 import { ToolsPanel, ToolsButton, fileEvents } from "./ToolsPanel";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
+import { companionRequired, readPublicSource, webModeName } from "./public-sources";
 
 import { commands, helpSections, filterCommands, isSlashInput, slashMatches, shortcutCommand, type CommandId, type AppCommand } from "./commands";
 import { readHistory, searchHistory, recentChatContext, HISTORY_KEY, type ChatSession, type Message } from "./history";
@@ -297,20 +298,17 @@ export default function App() {
     const job=new AbortController();
     pending.current=job;setReading(true);
     try{
-      const batch:Source[]=[];
-      for(const file of files){
-        batch.push(await attachment(file,bridgeToken,vision,job.signal));
-        job.signal.throwIfAborted();
-      }
+      const {attached,failures}=await readAttachmentBatch(files,bridgeToken,vision,job.signal);
       if(archive&&store){
-        for(const file of files){
+        for(const {file} of attached){
           job.signal.throwIfAborted();
-          await archiveAttachment(store.folder,file);
+          try{await archiveAttachment(store.folder,file);}
+          catch{failures.push(file.name+": original could not be archived.");}
         }
-        job.signal.throwIfAborted();
       }
-      setSources([...sources,...batch]);
-      notify("Attached "+batch.map(s=>s.label).join(", ").slice(0,100));
+      job.signal.throwIfAborted();
+      if(attached.length)setSources(current=>[...current,...attached.map(item=>item.source)].slice(0,6));
+      notify([attached.length?("Attached "+attached.length+" file"+(attached.length===1?"":"s")+"."):"",...failures].filter(Boolean).join(" ").slice(0,600));
     }catch(e){
       if(!job.signal.aborted)notify(e instanceof Error?e.message:"Attachment failed.");
     }finally{
@@ -319,7 +317,7 @@ export default function App() {
   }
   const controls={
     files:attach,reading,open:()=>runCommand("tools"),
-    active:reading?"Reading…":web==="website"?"Read link":web==="search"?"DuckDuckGo":web==="wikipedia"?"Wikipedia":sources.length?sources.length+" attached":""
+    active:reading?"Reading…":webModeName(web)||(sources.length?sources.length+" attached":"")
   };
   const [voiceLang,setVoiceLang]=useState("hi-IN");
   const [onlineSpeech,setOnlineSpeech]=useState(false);
@@ -752,7 +750,7 @@ export default function App() {
       case "settings": setPalette("settings"); break;
       case "history": setDeleteHistoryId("");setHistoryQuery(""); setDeleteHistoryId(""); setPalette("search"); break;
       case "workspace": openFiles(); break;
-      case "tools": if(reading){notify("Reading attachments…");return;} if(requireStorage()){setToast("");setQuickVoice(false); setPalette("tools");} break;
+      case "tools": if(requireStorage()){setToast("");setQuickVoice(false); setPalette("tools");} break;
       case "help": setPalette("help"); break;
     }
   }
@@ -1032,11 +1030,14 @@ export default function App() {
       return;
     }
     if (!requireStorage()) return;
+    if(text.length>8000){notify("Keep each question below 8,000 characters.");return;}
     if (!provider || !model) { setSettingsTab("connection"); setPalette("settings"); return; }
     if(!voice&&web!=="off"){
-      if(!bridgeToken.trim()){runCommand("tools");notify("Connect the local companion to use web tools.");return;}
       if(sources.length>=6){notify("Remove a source first (maximum six).");return;}
-      try{webPayload(web,text);}catch(error){notify(error instanceof Error?error.message:"Check your message.");return;}
+      try{
+        const payload=webPayload(web,text)!;
+        if(companionRequired(payload)&&!bridgeToken.trim()){runCommand("tools");notify("Connect the local companion for DuckDuckGo or general websites. Wikipedia and public GitHub work directly.");return;}
+      }catch(error){notify(error instanceof Error?error.message:"Check your message.");return;}
     }
     const unload=providerKind==="ollama"&&models.find(item=>item.id===model)?.billing==="local"
       ? async()=>{
@@ -1055,9 +1056,11 @@ export default function App() {
       if (!provider || !model) throw new Error("Connect a provider and select a model in Settings before sending a message.");
       let turnSources=sources;
       if(!voice && web!=="off"){
-        setWeb("off");
-        const result=await bridgeRequest("extract",bridgeToken,webPayload(web,text)!,fetch,signal);
+        let result;
+        try{result=await readPublicSource(webPayload(web,text)!,bridgeToken,signal);}
+        catch(error){signal.throwIfAborted();throw Error(error instanceof Error?error.message:"Public source unavailable. Try again.");}
         signal.throwIfAborted();
+        setWeb("off");
         turnSources=[...sources,{...result,id:crypto.randomUUID()}];
         setSources(turnSources);
       }
@@ -1157,7 +1160,7 @@ export default function App() {
   return <div className="terminal-app">
     {!palette && <button type="button" className="app-help-trigger" onClick={()=>runCommand("help")} title="Help & shortcuts (Alt+7)" aria-label="Help and shortcuts"><CircleHelp size={20} aria-hidden="true"/></button>}
     <main className="term-main">
-      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={reading||sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
+      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={reading||sending||connecting||stopping} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={reading||sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget && !storageBusy) setPalette(null); }}><section className={"term-palette" + (palette==="tools"&&!quickVoice?" compact-tools":"") + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
       {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? (quickVoice ? "Voice chat" : "Tools") : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
@@ -1167,7 +1170,7 @@ export default function App() {
         conversation={{lang:voiceLang,setLang:setVoiceLang,remote:onlineSpeech,setRemote:setOnlineSpeech,model:provider && storageReady ? model : "", ask:text=>send(text,true), stop:()=>{if(generation.current.running)handleGenerationEscape();}}}
         reply={[...messages].reverse().find(m => m.role === "assistant" && !m.failed)?.content || ""}
         insert={text => { changeInput(input ? input + " " + text : text); setPalette(null); }}
-        token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} web={web} setWeb={setWeb} vision={vision} setVision={setVision} attach={attach} voice={openVoice} close={()=>{setPalette(null);inputRef.current?.focus();}} />}
+        token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} web={web} setWeb={setWeb} vision={vision} setVision={setVision} attach={attach} reading={reading} cancelReading={()=>{pending.current?.abort();notify("Reading cancelled.");}} voice={openVoice} close={()=>{setPalette(null);inputRef.current?.focus();}} />}
       {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={tab=>{if(!storageBusy)setSettingsTab(tab);}}/>
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
         {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} setupName={setupFolder?.name} migrating={encryptionSetup.current?.existing===true} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>

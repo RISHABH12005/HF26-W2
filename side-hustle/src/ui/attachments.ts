@@ -1,9 +1,11 @@
 import {bridgeRequest, filePayload, type Source} from "./tools.ts";
 import {readPdf} from "./readPdf.ts";
+import {readOffice} from "./readOffice.ts";
+import type { PublicPayload } from "./public-sources.ts";
 
 export type WebMode = "off" | "website" | "search" | "wikipedia";
 
-export function webPayload(mode: WebMode, text: string) {
+export function webPayload(mode: WebMode, text: string):PublicPayload|undefined {
   if (mode === "off") return;
   if (mode !== "website") {
     if (text.length > 300) throw Error("Use up to 300 characters for web search.");
@@ -18,18 +20,22 @@ export function webPayload(mode: WebMode, text: string) {
   return {kind:url.hostname === "github.com" ? "github" : "website", url:url.href};
 }
 
-function videoReady(video: HTMLVideoElement, event:string) {
+function videoReady(video: HTMLVideoElement, event:string, signal:AbortSignal) {
+  signal.throwIfAborted();
   return new Promise<void>((resolve,reject)=>{
     const timer=setTimeout(fail,15000);
     function clean(){
       clearTimeout(timer);
       video.removeEventListener(event,done);
       video.removeEventListener("error",fail);
+      signal.removeEventListener("abort",abort);
     }
     function done(){clean();resolve();}
     function fail(){clean();reject(Error("Cannot decode this video. Try WebM, MP4 or a caption file."));}
-    video.addEventListener(event,done);
-    video.addEventListener("error",fail);
+    function abort(){clean();reject(signal.reason);}
+    video.addEventListener(event,done,{once:true});
+    video.addEventListener("error",fail,{once:true});
+    signal.addEventListener("abort",abort,{once:true});
   });
 }
 
@@ -37,10 +43,12 @@ async function frames(file:File, extract:(frame:File)=>Promise<Source>, signal:A
   const video=document.createElement("video");
   video.muted=true;
   video.playsInline=true;
+  video.preload="metadata";
   const url=URL.createObjectURL(file);
   try {
+    const metadata=videoReady(video,"loadedmetadata",signal);
     video.src=url;
-    await videoReady(video,"loadedmetadata");
+    await metadata;
     if(!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth) throw Error("Choose a seekable video.");
     const canvas=document.createElement("canvas");
     const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
@@ -52,8 +60,10 @@ async function frames(file:File, extract:(frame:File)=>Promise<Source>, signal:A
     let truncated=false;
     for(const fraction of [0.1,0.5,0.9]){
       signal.throwIfAborted();
+      const seeked=videoReady(video,"seeked",signal);
       video.currentTime=video.duration*fraction;
-      await videoReady(video,"seeked");
+      await seeked;
+      signal.throwIfAborted();
       ctx.drawImage(video,0,0,canvas.width,canvas.height);
       const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.9));
       if(!blob)throw Error("Frame capture failed.");
@@ -73,12 +83,14 @@ async function frames(file:File, extract:(frame:File)=>Promise<Source>, signal:A
 }
 
 export async function attachment(file:File, token:string, vision:string, signal:AbortSignal):Promise<Source>{
+  signal.throwIfAborted();
   const base={id:crypto.randomUUID(),kind:"file" as const,label:file.name};
   const extract=async (item:File):Promise<Source>=>bridgeRequest("extract",token,{
     ...await filePayload(item),visionModel:vision.trim()
   },fetch,signal);
+  if(/\.(docx|pptx)$/i.test(file.name))return readOffice(file,signal);
   if(/\.pdf$/i.test(file.name)){
-    try{return await readPdf(file);}
+    try{return await readPdf(file,signal);}
     catch(error){
       if(!(error instanceof Error && error.message.startsWith("No text found")))throw error;
       if(!token)throw Error("Scanned PDF needs the local companion and Tesseract.");
@@ -93,9 +105,24 @@ export async function attachment(file:File, token:string, vision:string, signal:
   const method=vision.trim()?"local vision":"OCR";
   if(file.type.startsWith("video/")||/\.(mp4|webm|mov|m4v)$/i.test(file.name)){
     if(!token)throw Error("Video frames need the companion. You can attach SRT or VTT captions directly.");
+    if(file.size>200_000_000)throw Error("Choose a video up to 200 MB for local frame sampling.");
     return {...base,label:method+" · sampled frames only · "+file.name,...await frames(file,extract,signal)};
   }
-  if(!/\.(pdf|docx|png|jpe?g|webp|bmp|tiff?)$/i.test(file.name))throw Error("Choose PDF, DOCX, text, captions, image or video.");
+  if(!/\.(pdf|docx|png|jpe?g|webp|bmp|tiff?)$/i.test(file.name))throw Error("Choose PDF, DOCX, PPTX, UTF-8 text, captions, image or video.");
+  if(!token)throw Error("Image and scanned PDF reading requires the local companion. See + → Local companion.");
   const result=await extract(file);
   return {...result,id:base.id,label:(/\.docx$/i.test(file.name)?"DOCX":/\.pdf$/i.test(file.name)?"PDF":method)+" · "+file.name};
+}
+
+/** Read independent files in order, retain successes, report individual errors.
+ * Cancellation still rejects the whole batch before application state is committed.
+ */
+export async function readAttachmentBatch(files:File[],token:string,vision:string,signal:AbortSignal,read=attachment){
+  const attached:{file:File;source:Source}[]=[],failures:string[]=[];
+  for(const file of files){
+    signal.throwIfAborted();
+    try{const source=await read(file,token,vision,signal);signal.throwIfAborted();attached.push({file,source});}
+    catch(e){signal.throwIfAborted();failures.push(file.name+": "+(e instanceof Error?e.message:"Attachment failed."));}
+  }
+  return {attached,failures};
 }

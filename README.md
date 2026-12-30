@@ -1,69 +1,45 @@
-# Side Hustle — Open-Source AI Challenge
+# My AI — Side Hustle
 
-*Submission for the [Hacktoberfest Open-Source AI Challenge — Week 2: Side Hustle](https://dev.to/challenges/hacktoberfest-week2-2026-10-12).*
+My AI is a personal AI workspace for the [Hacktoberfest Open-Source AI Challenge, Week 2](https://dev.to/challenges/hacktoberfest-week2-2026-10-12). It supports local Ollama and user-provided AI provider connections.
 
-## What I Built
+## Get started
 
-**Side Hustle** is a project created for the Week 2 challenge: build something useful with open-source AI or open-weight models that could solve a real problem for someone.
+1. Open [My AI](https://side-hustle-tau.vercel.app/), or run it locally with the commands below.
+2. Choose a dedicated local folder, then set a storage password.
+3. In Settings, connect Ollama or your own API provider and choose a model.
+4. Send a message. Open **+** in the composer for attachments, web tools and voice options.
 
-The goal of this challenge is to move beyond an AI demo and think about practical value: who has the problem, how the project helps, and what would make the solution worth paying for.
+Use a browser with the directory-picker API, such as desktop Chrome, Edge or compatible Brave. A folder is required before chat; browsers without the API cannot save or open a workspace.
 
-> **Project status:** This repository currently contains the project license only. A working application, its target users, features, and AI implementation are not yet documented in the repository. This README deliberately avoids claiming features or customer validation that cannot be verified.
+## Tools
 
-As the project implementation is added, this section should explain the problem being solved, the intended users or customers, the core workflow, and the value the product provides.
+- Attach PDF, DOCX, PPTX, text or caption files. Text extraction does not interpret diagrams or images.
+- Use Wikipedia search or paste an explicit public GitHub link with **Read pasted link** selected.
+- Use the local companion for DuckDuckGo search, general HTTPS websites, scanned PDFs, image OCR and three sampled video frames. Captions can be attached separately.
+- Dictate with the mic; the voice menu also offers local speech playback and conversation with a connected model when supported by your device.
 
-## Demo
+Search queries go to the selected search service. Model providers receive prompts and relevant excerpts you send. Chats, settings, extracted sources and optionally remembered API keys are stored inside password-encrypted JSON in your chosen folder. Original files and workspace files are not encrypted by that feature. Keep your password and any important files safe.
 
-A deployed application or video demonstration is not currently available.
+## Run locally
 
-Add a live demo URL or walkthrough video here when one is published.
+Install a current Node.js LTS release, then:
 
-## Code
+```sh
+cd side-hustle
+npm ci
+npm run build
+npm start
+```
 
-**Repository:** [RISHABH12005/Side-Hustle](https://github.com/RISHABH12005/Side-Hustle)
+Open `http://localhost:3000`. Install Ollama and a model if you want local inference. Follow the in-app companion instructions for optional web and OCR tools; install Python and Tesseract first. Do not expose the companion or Ollama to the public internet.
 
-The repository is public and licensed under the MIT License. The application source code and setup instructions can be added here as development progresses.
+## Developer checks
 
-## How I Built It
+```sh
+node --test tests/*.test.mjs
+python -m unittest discover -s companion
+```
 
-The Week 2 challenge focuses on building with open-source AI: open-weight models, local inference, agent frameworks, or other open-source tooling.
+See [SECURITY.md](SECURITY.md) for reporting security issues. The app does not execute arbitrary shell commands, guarantee the accuracy of model responses, or imply any specific provider or model is free.
 
-The specific model, framework, inference setup, and application architecture for this project have not yet been recorded in the repository. They will be documented here once the implementation is available.
-
-A useful implementation write-up should cover:
-
-- **Model:** The open-weight model used and why it was selected.
-- **Inference:** Whether the model runs locally or through a hosted service.
-- **Application:** The framework, backend, frontend, and data storage.
-- **AI workflow:** What the model does, what inputs it receives, and how its output is used.
-- **Reliability:** How outputs are validated and what limitations users should understand.
-
-## Why Does Open Innovation Matter?
-
-Open innovation makes it possible to experiment, learn, and build useful products without depending entirely on closed AI services.
-
-Open-weight models and open-source tooling can provide greater flexibility over model selection, deployment, customization, and infrastructure. Depending on the model license and deployment setup, developers can evaluate local inference, adapt workflows, and choose infrastructure that fits their budget and privacy requirements.
-
-For a side project intended to become a useful product, this flexibility matters. It can help keep experimentation accessible, make costs easier to evaluate, and give developers more control over how the AI component fits into the application.
-
-Open innovation also makes collaboration possible: contributors can inspect the implementation, report issues, improve the workflow, and adapt the project for other use cases.
-
-## My Agent Session
-
-No public agent-session or DevRelay recording link is available yet.
-
-Add a verified session link here if one is published.
-
-## My First User
-
-No verified user testing, customer feedback, or paid usage has been documented yet.
-
-The next step is to identify a target user, validate the problem through direct feedback, and test whether the project solves a problem valuable enough that someone would pay for it. Any feedback, usage figures, or revenue claims will be added only after they are verified.
-
-## Prize Categories
-
-Prize and partner categories will be selected only where the completed implementation meets the official challenge eligibility and integration requirements.
-
----
-
-*Built as part of the Hacktoberfest Open-Source AI Challenge. The aim is to turn open-source AI experimentation into something practical and useful.*
+[MIT License](LICENSE)
