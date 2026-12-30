@@ -149,16 +149,31 @@ def ocr(image):
         raise ValueError("OCR failed or timed out. Check English language data and image quality.") from None
     return result.stdout.decode("utf-8", errors="replace")
 
+RASTER_FORMATS = {"png": "PNG", "jpg": "JPEG", "jpeg": "JPEG", "webp": "WEBP", "bmp": "BMP", "tif": "TIFF", "tiff": "TIFF"}
+
+
+def raster_image(name, raw):
+    """Decode only explicitly supported raster types and normalize to RGB."""
+    from PIL import Image, UnidentifiedImageError
+    extension = name.lower().rsplit(".", 1)[-1]
+    if extension not in RASTER_FORMATS:
+        raise ValueError("Choose a supported raster image.")
+    Image.MAX_IMAGE_PIXELS = 20_000_000
+    try:
+        with Image.open(io.BytesIO(raw), formats=[RASTER_FORMATS[extension]]) as image:
+            if image.width * image.height > 20_000_000:
+                raise ValueError("Image is too large.")
+            return image.convert("RGB")
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("Invalid image format, content or dimensions.") from exc
+
+
 def document(name, raw):
     if len(raw) > MAX_FILE:
         raise ValueError("Files must be at most 10 MB.")
     extension = name.lower().rsplit(".", 1)[-1]
-    if extension in {"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"}:
-        from PIL import Image
-        Image.MAX_IMAGE_PIXELS = 20_000_000
-        with Image.open(io.BytesIO(raw)) as image:
-            if image.width * image.height > 20_000_000:
-                raise ValueError("Image is too large.")
+    if extension in RASTER_FORMATS:
+        with raster_image(name, raw) as image:
             return ocr(image)
     if extension == "docx":
         # Read body text only. Do not resolve links, extract archives or run macros.
@@ -214,12 +229,10 @@ def document(name, raw):
         return raw.decode("utf-8")
     raise ValueError("Unsupported file type. Use PDF, images, or UTF-8 text/source files.")
 
-def vision_image(raw, model):
+def vision_image(name, raw, model):
     """Optional second, local vision model describes images for text-only models."""
-    from PIL import Image
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,150}", model):
         raise ValueError("Enter the exact installed Ollama vision model name.")
-    Image.MAX_IMAGE_PIXELS = 20_000_000
     tags, _ = fetch_bytes("http://127.0.0.1:11434/api/tags", local=True)
     installed = json.loads(tags).get("models", [])
     match = next((entry for entry in installed if entry.get("name") == model or entry.get("model") == model), None)
@@ -229,9 +242,7 @@ def vision_image(raw, model):
         headers={"Content-Type": "application/json"}, payload=json.dumps({"model": model}).encode())
     if "vision" not in json.loads(metadata).get("capabilities", []):
         raise ValueError("This model does not report vision support. Choose a vision model or leave blank for OCR.")
-    with Image.open(io.BytesIO(raw)) as image:
-        if image.width * image.height > 20_000_000:
-            raise ValueError("Image is too large.")
+    with raster_image(name, raw) as image:
         image.thumbnail((1600, 1600))
         buf = io.BytesIO()
         image.convert("RGB").save(buf, format="JPEG", quality=85)
@@ -257,7 +268,7 @@ def extract(data):
         if vision and name.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif")):
             if len(raw) > MAX_FILE:
                 raise ValueError("Files must be at most 10 MB.")
-            text = "[Local vision description; verify against original image]\n" + vision_image(raw, vision)
+            text = "[Local vision description; verify against original image]\n" + vision_image(name, raw, vision)
         else:
             text = document(name, raw)
         label = name

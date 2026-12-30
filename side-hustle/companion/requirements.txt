@@ -1,5 +1,5 @@
-pypdf>=6.0,<7
+pypdf>=7.2,<8
 pypdfium2>=4.30,<6
-Pillow>=11.3,<13
+Pillow>=13.0,<14
 
 ddgs>=9.5,<10

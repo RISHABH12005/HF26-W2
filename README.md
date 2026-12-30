@@ -31,7 +31,7 @@ npm run build
 npm start
 ```
 
-Open `http://localhost:3000`. Install Ollama and a model if you want local inference. Follow the in-app companion instructions for optional web and OCR tools; install Python and Tesseract first. Do not expose the companion or Ollama to the public internet.
+Open `http://localhost:3000`. Install Ollama and a model if you want local inference. Follow the in-app companion instructions for optional web and OCR tools; install Python 3.11+ and Tesseract first. Do not expose the companion or Ollama to the public internet.
 
 ## Developer checks
 

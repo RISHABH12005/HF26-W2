@@ -8,7 +8,7 @@ from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from tools import extract, html_text, public_ip, fetch_bytes, github, compatible, ollama_native
+from tools import extract, html_text, public_ip, fetch_bytes, github, compatible, ollama_native, raster_image
 from bridge import handler
 
 class ToolsTests(unittest.TestCase):
@@ -37,6 +37,18 @@ class ToolsTests(unittest.TestCase):
         buf=io.BytesIO(); image.save(buf,format="PNG")
         result=extract({"kind":"file","name":"sample.png","data":base64.b64encode(buf.getvalue()).decode()})
         self.assertIn("telemetry",result["text"].lower())
+    def test_raster_decoder_matches_extension_and_normalizes_mode(self):
+        from PIL import Image
+        buf=io.BytesIO()
+        Image.new("L", (20, 10), 128).save(buf, format="PNG")
+        with raster_image("image.png",buf.getvalue()) as image:
+            self.assertEqual(image.mode,"RGB")
+            self.assertEqual(image.size,(20,10))
+        with self.assertRaises(ValueError):
+            raster_image("image.tiff",buf.getvalue())
+        with self.assertRaises(ValueError):
+            raster_image("image.png",b"not an image")
+
     def test_pdf_real(self):
         # Build a small PDF with a literal text stream.
         from pypdf import PdfWriter

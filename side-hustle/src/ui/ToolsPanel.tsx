@@ -71,7 +71,7 @@ export function ToolsPanel({quickVoice, token, setToken, sources, setSources, re
       <small>Required for DuckDuckGo, general websites, scanned PDFs, images and video. Wikipedia and public GitHub work directly. OCR reads text; a local vision model adds descriptions. Video reads 3 sampled frames. Attach authorized captions separately.</small>
       <label>Ollama vision model<input placeholder="Blank for OCR" value={vision} onChange={e=>setVision(e.target.value)}/></label>
     <details className="provider-help"><summary>Start the local companion</summary>
-      <p>Clone the repository and open its side-hustle folder. Install Python 3.10+, Tesseract (for images and scanned PDFs), and run:</p>
+      <p>Clone the repository and open its side-hustle folder. Install Python 3.11+, Tesseract (for images and scanned PDFs), and run:</p>
       <code>python -m pip install -r companion/requirements.txt</code>
       <code>{`python companion/bridge.py --origin "${window.location.origin}"`}</code>
       <p>Copy the session token from the terminal. Keep it open and allow local-network access in the browser. Do not expose the companion to the internet.</p>
