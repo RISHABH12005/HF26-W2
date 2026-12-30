@@ -1,0 +1,56 @@
+name: My AI quality checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'side-hustle/**'
+      - '.github/workflows/quality.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'side-hustle/**'
+      - '.github/workflows/quality.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: side-hustle
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: side-hustle/package-lock.json
+      - run: npm ci
+      - name: Run source, storage and application regressions
+        run: node --test tests/*.test.mjs
+      - run: npm run build
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev
+  companion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: side-hustle
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: side-hustle/companion/requirements.txt
+      - name: Install local OCR engine and test fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          tesseract --version
+      - run: python -m pip install -r companion/requirements.txt
+      - name: Run companion regressions, including real OCR
+        run: python -m unittest discover -s companion -v
