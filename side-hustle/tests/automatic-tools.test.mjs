@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {autoPublicPayloads} from "../src/ui/auto-public.ts";
 import {requestedMedia} from "../src/ui/chat-capability.ts";
 import {folderAttachment} from "../src/ui/attachments.ts";
-import {recognitionNeedsConsent,speechError,speechText} from "../src/ui/speech-input.ts";
+import {recognitionNeedsConsent,speechError,speechText,playbackVoice,availablePlaybackLanguages} from "../src/ui/speech-input.ts";
 import {parseFlowchart,layoutFlowchart} from "../src/ui/flowchart.ts";
 
 test("automatically route on Send for public links and explicit search, not normal coding questions",()=>{
@@ -51,4 +51,13 @@ test("media generation unsupported is explicit without blocking normal coding or
   assert.equal(requestedMedia("Make a short video of a robot"),"video");
   assert.equal(requestedMedia("Create Python code for a video"),undefined);
   assert.equal(requestedMedia("Analyze this image"),undefined);
+});
+
+test("playback prefers local exact voices and never uses an online voice without consent",()=>{
+ const remote={lang:"hi-IN",localService:false},english={lang:"en-US",localService:true},indian={lang:"en-IN",localService:true};
+ assert.equal(playbackVoice([remote,english],"hi-IN"),undefined);
+ assert.equal(playbackVoice([remote,english],"hi-IN",true),remote);
+ assert.equal(playbackVoice([english,indian],"en-IN"),indian);
+ assert.equal(playbackVoice([english],"en-IN"),english);
+ assert.deepEqual(availablePlaybackLanguages([remote,english],"hi-IN"),["en-IN"]);
 });

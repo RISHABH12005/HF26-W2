@@ -3,14 +3,14 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, 
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download, CircleHelp } from "lucide-react";
 
 import { cleanProviderLabel, compatibleEndpoint, customModels, customChat, providerUsageScope, detectKeyDestination, destinationFromInput, configuredDestination, canConnectApi, isApiUrl, type ApiDestination } from "./custom-provider";
-import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
+import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, billingLabel, modelBilling, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
 import { readAttachmentBatch, folderAttachment } from "./attachments";
 import { autoPublicPayloads } from "./auto-public";
 import {requestedMedia} from "./chat-capability";
 import { ToolsPanel } from "./ToolsPanel";
 import {AttachmentButtons, AttachmentChips, attachmentEvents, type AttachmentControls} from "./ComposerAttachments";
-import {VoiceConversationButton,VoiceSessionBar,SpeechConsent,type VoiceIntent} from "./VoiceControls";
+import {VoiceConversationButton,VoiceSessionBar,SpeechConsent,PlaybackChoice,type VoiceIntent} from "./VoiceControls";
 import {useVoiceConversation} from "./useVoiceConversation";
 import { bridgeRequest, retrieveSources, type Source } from "./tools";
 import { companionRequired, readPublicSource, type PublicPayload } from "./public-sources";
@@ -21,11 +21,11 @@ import {useDictation} from "./useDictation";
 import {ModelMark} from "./ModelMark";
 import { SlashMenu, CommandIcon } from "./SlashMenu";
 import { WelcomeScreen } from "./WelcomeScreen";
-import { SettingsHeader, SettingsTabs, ProviderModeCards, SettingsModelPicker } from "./SettingsControls";
+import { SettingsHeader, SettingsTabs, ProviderModeCards, SettingsModelPicker, SavedConnectionCard, InfoTip } from "./SettingsControls";
 import { StorageSettings } from "./StorageSettings";
 import { PasswordRequiredError } from "./storage-crypto";
 import { ConversationScreen } from "./ConversationScreen";
-import { DeviceStore, type DeviceFolder, type DeviceData, pickFolder, rememberedLocation, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
+import { DeviceStore, MissingEncryptedDataError, type DeviceFolder, type DeviceData, pickFolder, rememberedLocation, rememberFolder, permitted, requestAccess, supported, listWorkspace, saveFile, createFolder, archiveAttachment, decodeData, readWorkspaceFile, importWorkspaceFile, deleteWorkspaceEntry, transferWorkspaceEntry } from "./device-storage";
 import {type WorkspaceFile, fileColor, fileLabel, isMarkdown, parentPath, joinWorkspacePath, copyDestination} from "./workspace-files";
 import {captureDrop, selectedFiles, type ImportEntry} from "./workspace-import";
 import WorkspacePreview from "./WorkspacePreview";
@@ -193,7 +193,8 @@ export default function App() {
   const [apiProviderName,setApiProviderName]=useState("");
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
   const [savedApi,setSavedApi] = useState<SavedApi>();
-  const [rememberApi,setRememberApi] = useState(false);
+  const [replacingApi,setReplacingApi] = useState(false);
+  const autoRestoreApi=useRef(false);
 
   const [providerApiKey, setProviderApiKey] = useState("");
   const [destinationDraft,setDestinationDraft]=useState("");
@@ -262,6 +263,7 @@ export default function App() {
   const [pendingFolder, setPendingFolder] = useState<DeviceFolder|null>(null);
   const [lockedFolder,setLockedFolder]=useState<DeviceFolder|null>(null);
   const [setupFolder,setSetupFolder]=useState<DeviceFolder|null>(null);
+  const [missingFolder,setMissingFolder]=useState<DeviceFolder|null>(null);
   const encryptionSetup=useRef<{target:DeviceStore;data:DeviceData;migrateLegacy:boolean;existing:boolean}|null>(null);
   const rememberedEncrypted=useRef(false);
   const [deletionProtected,setDeletionProtected]=useState(false);
@@ -359,12 +361,12 @@ export default function App() {
     if(dictation.listening){dictation.stop();notify("Dictation stopped. Press voice conversation to begin.");return;}
     voice.start();
   }
-  const composerTools={listening:dictation.listening,button:<><AttachmentButtons controls={controls}/><VoiceConversationButton voice={voice} disabled={reading||sending||connecting||stopping||dictation.listening} start={startVoice}/></>,
+  const composerTools={listening:dictation.listening,button:<><AttachmentButtons controls={controls}/><VoiceConversationButton voice={voice} listening={dictation.listening} disabled={reading||sending||connecting||stopping} start={startVoice} dictate={microphone}/></>,
     events:attachmentEvents(controls),active:reading?"Reading…":sources.length?sources.length+" attached":"",
     details:<><AttachmentChips sources={sources} remove={id=>setSources(current=>current.filter(s=>s.id!==id))} disabled={controls.busy}/>
-      <VoiceSessionBar voice={voice}/>{speechConsent&&<SpeechConsent intent={speechConsent} lang={voiceLang} online={onlineSpeech} onLang={language=>setVoiceLang(language as "hi-IN"|"en-IN"|"en-US")} onClose={()=>setSpeechConsent(null)} onStart={(allow,language)=>{
+      <VoiceSessionBar voice={voice}/>{voice.playbackIssue&&!speechConsent&&<PlaybackChoice issue={voice.playbackIssue} onStart={(language,remote)=>{setVoiceLang(language as "hi-IN"|"en-IN"|"en-US");voice.start(onlineSpeech,language,remote);}} onDictate={()=>{voice.dismissPlayback();microphone();}} onClose={voice.dismissPlayback}/>} {speechConsent&&<SpeechConsent intent={speechConsent} lang={voiceLang} online={onlineSpeech} onLang={language=>setVoiceLang(language as "hi-IN"|"en-IN"|"en-US")} onClose={()=>{setSpeechConsent(null);voice.dismissPlayback();}} onStart={(allow,language)=>{
       const mode=speechConsent;setSpeechConsent(null);setOnlineSpeech(allow);setVoiceLang(language as "hi-IN"|"en-IN"|"en-US");
-      if(mode==="conversation")voice.start(allow,language);else {inputRef.current?.focus();dictation.start(allow,language);}
+      if(mode==="conversation")voice.resumeConsent(allow,language);else {inputRef.current?.focus();dictation.start(allow,language);}
     }}/>}</>};
   function openStorage() { setSettingsTab("storage"); setPalette("settings"); }
   function requireStorage() {
@@ -375,12 +377,13 @@ export default function App() {
     fileSaves.rebase();
     setDeletionProtected(data.deletionProtected===true);
     setExpandedFolders(new Set());setHistoryQuery("");setDeleteHistoryId("");setFileError("");setGenerationStatus("");
-    const destination=configuredDestination(data.settings.provider,data.settings.providerLabel||"",data.settings.compatibleUrl);
     setOnlineSpeech(data.settings.onlineSpeech===true);setVoiceLang(data.settings.voiceLang||"hi-IN");setVision("");setSavedApi(data.savedApi);
-    setRememberApi(!!data.savedApi);
-    resetConnection(); setProviderApiKey(matchesApi(data.savedApi,destination) ? data.savedApi!.secret : ""); setDestinationDraft(""); setDestinationInferred(false); setBridgeToken("");
-    setProviderKind(data.settings.provider);setApiProviderName(data.settings.provider==="ollama"?"":data.settings.providerLabel||providerNames[data.settings.provider]); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(data.settings.compatibleUrl);
-    setPreferredModel(data.settings.model);
+    setReplacingApi(false);
+    const restored=data.settings.provider!=="ollama"?data.savedApi:undefined;
+    autoRestoreApi.current=!!restored;
+    resetConnection(); setProviderApiKey(restored?.secret || ""); setDestinationDraft(""); setDestinationInferred(false); setBridgeToken("");
+    setProviderKind(restored?.kind||data.settings.provider);setApiProviderName(restored?.label||(data.settings.provider==="ollama"?"":data.settings.providerLabel||providerNames[data.settings.provider])); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(restored?.base||data.settings.compatibleUrl);
+    setPreferredModel(restored?.model||data.settings.model);
     setHistory(data.history); setUsage(data.usage); setLastUsages(data.lastUsages); setSessionSources(data.sessionSources);
     const active=data.history.find(s=>s.id===data.activeId);
     setHistoryId(active?.id || ""); setMessages(active?.messages || []); setSessionTitle(active?.title || "");
@@ -402,7 +405,7 @@ export default function App() {
     rememberedEncrypted.current=true;
     ++saveGeneration.current;
     applyData(data);encryptionSetup.current=null;setSetupFolder(null);
-    setStore(target);setEncryptedStorage(true);setLockedFolder(null);setPendingFolder(null);
+    setStore(target);setEncryptedStorage(true);setLockedFolder(null);setPendingFolder(null);setMissingFolder(null);
     setStorageError(remembered?"":"Encrypted data is saved, but the browser could not remember this folder. Re-select it after reopening.");
     setSaveFailed(false);setSaveStatus("Encrypted · saved to device");
     setHistoryHydrated(true);setUsageHydrated(true);
@@ -413,9 +416,11 @@ export default function App() {
   }
   async function activateFolder(folder:DeviceFolder, initial:DeviceData, migrate:boolean, password?:string, expectedEncrypted=false) {
     const target=new DeviceStore(folder);
+    setMissingFolder(null);
     let existing:DeviceData|null;
     try{existing=await target.load(password,password!==undefined||expectedEncrypted);}
     catch(e){
+      if(e instanceof MissingEncryptedDataError){setMissingFolder(folder);setLockedFolder(null);setSetupFolder(null);setPendingFolder(null);encryptionSetup.current=null;setStorageError(e.message);openStorage();return false;}
       if(!(e instanceof PasswordRequiredError))throw e;
       if(!store){await rememberFolder(folder,true);rememberedEncrypted.current=true;}
       encryptionSetup.current=null;setSetupFolder(null);
@@ -473,6 +478,23 @@ export default function App() {
     }catch(e){setStorageError(e instanceof Error?e.message:"Unable to unlock storage.");return false;}
     finally{setStorageBusy(false);}
   }
+  async function createNewMissingWorkspace(){
+    if(!missingFolder||storageControlsBusy)return;
+    setStorageBusy(true);setStorageError("");
+    try{
+      const target=new DeviceStore(missingFolder);
+      if(await requestAccess(missingFolder)!=="granted")throw Error("Folder access was not granted. Choose an available folder.");
+      await target.prepareEmpty();
+      if(!await fileSaves.flush())throw Error("Save or close your workspace edits first.");
+      // The user explicitly chose a fresh workspace; don't silently copy old chats or credentials.
+      if(store){await store.lock();++saveGeneration.current;setStore(null);setEncryptedStorage(false);setHistoryHydrated(false);setUsageHydrated(false);}
+      const fresh:DeviceData={version:1,history:[],usage:emptyUsage(),lastUsages:{},settings:{provider:"ollama",model:"",ollamaUrl:DEFAULT_OLLAMA_URL,compatibleUrl:"http://127.0.0.1:1234/v1",mode:"Build"},activeId:"",sources:[],sessionSources:{},deletionProtected:true};
+      applyData(fresh);setSaveFailed(false);setSaveStatus("Not saved");
+      encryptionSetup.current={target,data:fresh,migrateLegacy:false,existing:false};
+      setSetupFolder(missingFolder);setMissingFolder(null);setPendingFolder(null);setLockedFolder(null);openStorage();
+    }catch(e){setStorageError(e instanceof Error?e.message:"Could not create a new workspace. Choose another folder.");}
+    finally{setStorageBusy(false);}
+  }
   async function encryptLocalStorage(password:string) {
     const setup=encryptionSetup.current;
     if(!setup||storageControlsBusy)return false;
@@ -518,7 +540,7 @@ export default function App() {
     try {
       if(await requestAccess(store.folder)!=="granted") throw Error("Folder access was not granted.");
       await store.save(snapshotRef.current!);
-      setSaveFailed(false);setStorageError("");setSaveStatus("Saved to device");
+      setSaveFailed(false);setMissingFolder(null);setStorageError("");setSaveStatus("Saved to device");
     } catch(e){setStorageError(e instanceof Error?e.message:"Unable to save local data.");}
     finally{setStorageBusy(false);}
   }
@@ -534,7 +556,7 @@ export default function App() {
     void store.save(snapshotRef.current!).then(()=>{
       if(generation===saveGeneration.current) setSaveStatus(store.encrypted?"Encrypted · saved to device":"Saved to device");
     },e=>{
-      if(generation===saveGeneration.current){setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
+      if(generation===saveGeneration.current){if(e instanceof MissingEncryptedDataError)setMissingFolder(store.folder);setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
     });
   },[store,savedApi,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,apiProviderName,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected,encryptedStorage,voiceLang,onlineSpeech]);
   useEffect(() => {
@@ -615,11 +637,13 @@ export default function App() {
     selectApiDestination(saved,false);
     setProviderApiKey(saved.secret);
     setPreferredModel(saved.model);
-    setRememberApi(true);
+    setReplacingApi(false);
+    autoRestoreApi.current=true;
   }
   function changeProvider(value: ProviderName) {
     if (storageBusy || sending || connecting || value === providerKind) return;
     resetConnection();
+    autoRestoreApi.current=false;setReplacingApi(false);
     if(value==="compatible" && savedApi){restoreApi(savedApi);return;}
     setProviderKind(value);
     setApiProviderName(value==="ollama"||value==="compatible"?"":providerNames[value]);
@@ -634,6 +658,18 @@ export default function App() {
   function clearApiDestination(){
     resetConnection();setProviderKind("compatible");setApiProviderName("");setCompatibleUrl("");
     setProviderApiKey("");setDestinationDraft("");setDestinationInferred(false);setPreferredModel("");
+  }
+  function replaceSavedApi(){
+    autoRestoreApi.current=false;setReplacingApi(true);clearApiDestination();
+  }
+  async function deleteSavedApi(){
+    if(!store?.encrypted||!storageReady||storageControlsBusy||!savedApi)return;
+    autoRestoreApi.current=false;setStorageBusy(true);setStorageError("");
+    try{
+      await store.save({...snapshotRef.current!,savedApi:undefined});
+      setSavedApi(undefined);setReplacingApi(false);clearApiDestination();notify("Saved API deleted from encrypted storage.");
+    }catch(error){setStorageError(error instanceof Error?error.message:"Could not delete saved API.");notify("Could not delete saved API. Your saved connection was kept.");}
+    finally{setStorageBusy(false);}
   }
   function editApiInput(value:string){
     resetConnection();setProviderApiKey(value);setPreferredModel("");
@@ -666,7 +702,7 @@ export default function App() {
     }
   }
   async function connectProvider() {
-    if(storageBusy)return;
+    if(!storageReady)return;
     if (connecting || sending) return;
     if(providerKind!=="ollama"&&!canConnectApi(apiDestination,providerApiKey))return;
     setConnecting(true);
@@ -712,8 +748,8 @@ export default function App() {
       }
       if (!foundModels.length) throw new Error("No compatible models were returned.");
       if(store?.encrypted && apiDestination && providerKind!=="ollama"){
-        if(rememberApi)setSavedApi({...apiDestination,secret:providerApiKey.trim(),model:foundModels.some(m=>m.id===preferredModel)?preferredModel:foundModels[0].id});
-        else if(matchesApi(savedApi,apiDestination))setSavedApi(undefined);
+        setSavedApi({...apiDestination,secret:providerApiKey.trim(),model:foundModels.some(m=>m.id===preferredModel)?preferredModel:foundModels[0].id});
+        setReplacingApi(false);
       }
       setModels(foundModels);
       setModel(current => foundModels.some(item => item.id === (current || preferredModel)) ? (current || preferredModel) : foundModels[0].id);
@@ -1180,6 +1216,11 @@ export default function App() {
   const apiDestination=configuredDestination(providerKind,apiProviderName,compatibleUrl);
   const suggestedDestination=detectKeyDestination(providerApiKey);
   const keyMismatch=Boolean(apiDestination&&suggestedDestination&&apiDestination.base!==suggestedDestination.base);
+  useEffect(()=>{
+    if(!autoRestoreApi.current||!storageReady||connecting||sending||provider)return;
+    if(!savedApi||!matchesApi(savedApi,apiDestination)||savedApi.secret!==providerApiKey){autoRestoreApi.current=false;return;}
+    autoRestoreApi.current=false;void connectProvider();
+  },[storageReady,connecting,sending,provider,savedApi,providerKind,apiProviderName,compatibleUrl,providerApiKey]);
   const localUsage = selectedModel?.billing === "local";
   const tokenCount = totals.inputTokens + totals.outputTokens;
   const last = lastUsages[usageScope + ":" + model];
@@ -1207,13 +1248,13 @@ export default function App() {
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget && !storageBusy) setPalette(null); }}><section className={"term-palette" + (palette==="tools"?" compact-tools":"") + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
       {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools setup" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><CommandIcon id={c.id}/><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
-      {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><ModelMark id={item.id} label={item.label}/><span><strong>{item.label}</strong><small>{item.id === model ? "Current selection · " : ""}{getModelBillingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
+      {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><ModelMark id={item.id} label={item.label}/><span><strong>{item.label}</strong><small>{billingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} vision={vision} setVision={setVision}
         lang={voiceLang} setLang={language=>setVoiceLang(language as "hi-IN"|"en-IN"|"en-US")} online={onlineSpeech} setOnline={setOnlineSpeech} close={()=>{setPalette(null);inputRef.current?.focus();}}/>}
       {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={tab=>{if(!storageBusy)setSettingsTab(tab);}}/>
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
-        {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} setupName={setupFolder?.name} migrating={encryptionSetup.current?.existing===true} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
-          <div className="connection-heading"><div><h2>Connect your AI</h2><p>Choose a model on your device or use your own API.</p></div><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span></div>
+        {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} setupName={setupFolder?.name} missingName={missingFolder?.name} onCreateMissing={()=>void createNewMissingWorkspace()} migrating={encryptionSetup.current?.existing===true} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
+          <div className="connection-heading"><div><h2>Connect your AI</h2></div><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span></div>
           <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("compatible");}}/>
           {local ? <>
             <div className="device-address"><div><strong>Ollama</strong><small>{localDevice ? "Local desktop mode · no browser CORS" : "Runs on this device · no API key required"}</small></div><code>{ollamaUrl}</code></div>
@@ -1225,34 +1266,20 @@ export default function App() {
               <button type="button" onClick={() => {if(requireStorage()){setToast("");setPalette("tools");}}}>Open companion setup</button>
             </details>
           </> : <>
+            {store?.encrypted&&savedApi&&!replacingApi ? <SavedConnectionCard label={savedApi.label} model={savedApi.model} busy={connecting||sending||storageBusy} connected={provider} onReplace={replaceSavedApi} onDelete={()=>void deleteSavedApi()}/> : <>
             <label>API key or base URL<input disabled={connecting||sending||storageBusy} type="password" autoComplete="off" spellCheck={false} value={providerApiKey} onChange={event=>editApiInput(event.target.value)} onPaste={event=>{const value=event.clipboardData.getData("text").trim();if(isApiUrl(value)){event.preventDefault();applyApiUrl(value);}}} onBlur={()=>{if(isApiUrl(providerApiKey))applyApiUrl(providerApiKey);}} onKeyDown={event=>{if(event.key==="Enter"&&isApiUrl(providerApiKey)){event.preventDefault();applyApiUrl(providerApiKey);}}} placeholder={apiDestination?"Paste key to connect, or a new URL":"Paste API key or https://…"} /></label>
             {apiDestination ? <div className="device-address api-detected"><div><span className="api-detected-label">{destinationInferred?"Automatically detected":"API destination"}</span><strong>{apiDestination.label}</strong><code>{apiDestination.base}</code></div><button type="button" disabled={connecting||sending||storageBusy} onClick={clearApiDestination}>Change</button></div> : providerApiKey.trim()&&!isApiUrl(providerApiKey) ? <label>Provider name or base URL<input value={destinationDraft} autoComplete="off" disabled={connecting||sending||storageBusy} onChange={event=>setDestinationDraft(event.target.value)} onBlur={()=>applyManualDestination(destinationDraft)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();applyManualDestination(destinationDraft);}}} placeholder="Provider name or https://api.example.com/v1"/><small className="term-settings-note">This key doesn't identify a unique API. Enter its provider or exact base URL.</small></label> : null}
             {keyMismatch&&<p className="connection-issue" role="alert">This key suggests {suggestedDestination?.label}, not the selected endpoint. Change the destination and paste the key again.</p>}
-            <p className="term-settings-note">{apiDestination?compatibleEndpoint(apiDestination.base).loopback?"Local server: a key is optional.":"Verify the destination before connecting.":"The provider and URL are detected from recognizable keys or a pasted API URL."}</p>
-            {store?.encrypted ? <div className="provider-help remember-api">
-              <label className="mini-switch">Remember API{savedApi?" · Saved":""}
-                <input type="checkbox" role="switch" checked={rememberApi} disabled={connecting||sending||storageBusy} onChange={e=>{
-                  const enabled=e.target.checked;
-                  setRememberApi(enabled);
-                  if(!enabled)setSavedApi(undefined);
-                  else if(provider&&apiDestination&&providerApiKey.trim())setSavedApi({...apiDestination,secret:providerApiKey.trim(),model});
-                }}/>
-              </label>
-              <small>Save the last successful connection in this encrypted folder. Turning off removes the saved key.</small>
-              {savedApi && <div className="term-settings-actions">
-                <button type="button" disabled={connecting||sending||storageBusy} onClick={()=>restoreApi(savedApi)}>Restore {savedApi.label}</button>
-                <button type="button" disabled={connecting||sending||storageBusy} onClick={()=>{
-                  if(matchesApi(savedApi,apiDestination)){resetConnection();setProviderApiKey("");}
-                  setRememberApi(false);setSavedApi(undefined);
-                }}>Forget saved API</button>
-              </div>}
-            </div> : <small>Unlock a folder before connecting to remember an API key.</small>}
+            {apiDestination&&<small className="term-settings-note">{compatibleEndpoint(apiDestination.base).loopback?"API key optional on this local server.":"Verify the API destination."}</small>}
+              {store?.encrypted?<small className="term-settings-note">Successful connections are saved securely.</small>:<small>Unlock your folder to save the API.</small>}
+              {replacingApi&&savedApi&&<button type="button" className="cancel-api-replacement" disabled={connecting||sending||storageBusy} onClick={()=>restoreApi(savedApi)}>Cancel replacement</button>}
+            </>}
             {providerKind==="ollama-cloud"&&<p className="term-settings-note">Ollama Cloud uses a secure request through this website to Ollama. No local app or companion required.</p>}
             {providerKind==="compatible"&&apiDestination&&<details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()){setToast("");setPalette("tools");}}}>Local companion setup</button></details>}
           </>}
           <div className="term-settings-actions">
             <button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!local && !canConnectApi(apiDestination,providerApiKey))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : provider ? "Refresh models" : local ? "Connect to local models" : "Connect API"}</button>
-            {provider && <button type="button" disabled={sending || connecting} onClick={() => {resetConnection();setProviderApiKey("");notify("Disconnected");}}>Disconnect</button>}
+            {provider && <button type="button" disabled={sending || connecting} onClick={() => {autoRestoreApi.current=false;resetConnection();notify("Disconnected");}}>Disconnect</button>}
           </div>
           {connectionError && <div className="connection-issue" role="alert"><strong>Couldn't connect</strong><p>{connectionError}</p></div>}
           {local && !provider && <details className="provider-help" open={Boolean(connectionError) || undefined}><summary>Can't connect? Set up your device</summary>
@@ -1267,27 +1294,26 @@ export default function App() {
           </details>}
           {provider && selectedModel && <div className="provider-model-card">
             <SettingsModelPicker models={models} model={model} busy={sending||connecting} onChange={setModel}/>
-            <div className="provider-model-info"><span className={"provider-billing " + (selectedModel.billing || (selectedModel.price ? "paid" : "unknown"))}>{billingLabel(providerKind, selectedModel)}</span>{local && <small>{transport === "device" ? "Desktop connection" : transport === "companion" ? "Companion connection" : "Browser connection"}</small>}</div>
-            {selectedModel.price && <p className="term-settings-note">{formatUsd(selectedModel.price.inputPerMillion)} input / {formatUsd(selectedModel.price.outputPerMillion)} output per million tokens</p>}
+            <div className="provider-model-info"><span className={"provider-billing " + modelBilling(selectedModel)} title={getModelBillingLabel(providerKind,selectedModel)}>{billingLabel(providerKind, selectedModel)}</span>{local && <small>{transport === "device" ? "Desktop connection" : transport === "companion" ? "Companion connection" : "Browser connection"}</small>}</div>
             <button className="use-model-button" type="button" onClick={() => {setPalette(null);inputRef.current?.focus();}}>Use this model <ChevronRight size={14}/></button>
           </div>}
           <button type="button" className="usage-preview" onClick={() => setSettingsTab("usage")}><span>Tokens used this month</span><strong>{tokenCount.toLocaleString()} <ChevronRight size={14}/></strong></button>
         </> : <>
-          <div className="connection-heading"><div><h2>Automatic usage</h2><p>Measured from model responses, updated after every chat.</p></div><span className="provider-status">{providerDisplayName}</span></div>
-          <div className="usage-hero"><span>Total tokens · this month</span><strong>{tokenCount.toLocaleString()}</strong><small>{totals.requests.toLocaleString()} {totals.requests === 1 ? "request" : "requests"} on this site{totals.missingTokens > 0 ? " · Some responses did not report counts" : ""}</small></div>
-          {tokenCount>0&&<div className="settings-usage-breakdown" role="img" aria-label={`Input tokens ${totals.inputTokens.toLocaleString()}, output tokens ${totals.outputTokens.toLocaleString()}`}><span style={{width:`${100*totals.inputTokens/tokenCount}%`}}/><span style={{width:`${100*totals.outputTokens/tokenCount}%`}}/></div>}
-          <div className="usage-number-grid"><div><span>Input tokens</span><strong>{totals.inputTokens.toLocaleString()}</strong></div><div><span>Output tokens</span><strong>{totals.outputTokens.toLocaleString()}</strong></div></div>
-          {model && <div className="usage-detail"><span>{model} · this month</span><strong>{selectedTokenCount.toLocaleString()} tokens</strong></div>}
-          {localUsage || (local && !selectedModel) ? <div className="term-usage-meter"><div><span>Last request · context window</span><strong>{contextPercent === null ? "Unavailable" : contextPercent.toFixed(1) + "%"}</strong></div>
-            {contextPercent !== null && <><div className="term-usage-track"><span style={{width:`${Math.min(100, contextPercent)}%`}} /></div><small>{(last!.input! + last!.output!).toLocaleString()} / {last!.context!.toLocaleString()} runtime context tokens</small></>}
-            <small>{contextPercent === null ? "Appears after a chat when Ollama reports the loaded model's context capacity. Other local runtimes may not report a context limit." : "Last request token count relative to the loaded model's context capacity, not a monthly quota."} Local models have no monthly token limit.</small>
-          </div> : <div className="term-usage-meter"><div><span>Provider-reported key limit</span><strong>{quotaPercent === null ? "Unavailable" : quotaPercent.toFixed(1) + "%"}</strong></div>
-            {quotaPercent !== null && <><div className="term-usage-track"><span style={{width:`${Math.min(100, quotaPercent)}%`}} /></div><small>{formatUsd(quota!.remaining!)} remaining of {formatUsd(quota!.limit!)} {quota?.reset ? " · " + quota.reset : ""}</small></>}
-            <small>{quotaPercent === null ? "This provider does not report a finite key limit here. No percentage will be invented." : "Actual key spending-limit usage reported by the provider; not a token quota."}</small>
+          <div className="connection-heading"><h2>Usage this month <InfoTip label="About usage" text="Completed model responses recorded in this encrypted workspace for the selected provider, this month. Other apps and devices are not included."/></h2><span className="provider-status">{providerDisplayName}</span></div>
+          <section className="usage-hero usage-summary"><div className="usage-summary-head"><div><span>Total tokens</span><strong>{tokenCount.toLocaleString()}</strong></div><small>{totals.requests.toLocaleString()} {totals.requests===1?"reply":"replies"}</small></div>
+            {tokenCount>0&&<><div className="usage-split-label"><span>Token split <InfoTip label="Token split" text="Orange: input tokens sent to the model. Green: output tokens returned. This shows their proportions, not an account quota."/></span><span>{Math.round(100*totals.inputTokens/tokenCount)}% / {Math.round(100*totals.outputTokens/tokenCount)}%</span></div><div className="settings-usage-breakdown" role="img" aria-label={`Input tokens ${totals.inputTokens.toLocaleString()}, output tokens ${totals.outputTokens.toLocaleString()}`}><span style={{width:`${100*totals.inputTokens/tokenCount}%`}}/><span style={{width:`${100*totals.outputTokens/tokenCount}%`}}/></div></>}
+            <div className="usage-number-grid"><div><span>Input</span><strong>{totals.inputTokens.toLocaleString()}</strong></div><div><span>Output</span><strong>{totals.outputTokens.toLocaleString()}</strong></div></div>
+            {totals.missingTokens>0&&<small>{totals.missingTokens} requests did not report token counts.</small>}
+          </section>
+          {model&&<div className="usage-detail"><span title={model}>Current model · {selectedModel?.label||model}</span><strong>{selectedTokenCount.toLocaleString()} tokens</strong></div>}
+          <section className="term-usage-meter usage-compact-meter"><div><span>API cost <InfoTip label="About API cost" text="Reported or estimated charges for completed requests. Unknown costs are not counted."/>{totals.unknownRequests>0&&totals.unknownRequests<totals.requests?" (known)":""}</span><strong>{localUsage?"No API fee":totals.requests>0&&totals.unknownRequests===totals.requests?"Unknown":formatUsd(totals.spend)}</strong></div>{totals.unknownRequests>0&&!localUsage&&<small>{totals.unknownRequests} requests had unknown costs.</small>}</section>
+          {localUsage || (local && !selectedModel) ? <div className="term-usage-meter"><div><span>Last chat context</span><strong>{contextPercent === null ? "Not reported" : contextPercent.toFixed(1) + "%"}</strong></div>
+            {contextPercent !== null&&<><div className="term-usage-track"><span style={{width:`${Math.min(100, contextPercent)}%`}} /></div><small>{(last!.input! + last!.output!).toLocaleString()} / {last!.context!.toLocaleString()} tokens</small></>}
+            <small>Local models have no monthly token quota.</small>
+          </div> : <div className="term-usage-meter"><div><span>API spending limit <InfoTip label="About spending limit" text="Only a finite limit reported by the connected provider is shown; this is not a token quota."/></span><strong>{quotaPercent === null ? "Not reported" : quotaPercent.toFixed(1) + "% used"}</strong></div>
+            {quotaPercent !== null&&<><div className="term-usage-track"><span style={{width:`${Math.min(100, quotaPercent)}%`}} /></div><small>{formatUsd(quota!.remaining!)} remaining of {formatUsd(quota!.limit!)} {quota?.reset ? " · " + quota.reset : ""}</small></>}
           </div>}
-          <div className="usage-detail"><span>Reported / estimated API cost</span><strong>{formatUsd(totals.spend)}</strong></div>
-          {totals.unknownRequests > 0 && <p className="term-settings-note">{totals.unknownRequests} requests have unknown costs; excluded from total.</p>}
-          <p className="term-settings-note">Counts cover only requests recorded in this local data folder. They do not include usage in other apps or devices. No manual budget or token target needed.</p>
+          <small className="term-settings-note">Usage recorded in this workspace only.</small>
         </>}
       </div></>}
       {palette === "search" && <div className="history-panel">

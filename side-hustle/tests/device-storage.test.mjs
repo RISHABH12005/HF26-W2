@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DeviceStore, decodeData, pathParts, saveFile, createFolder, listWorkspace, archiveAttachment } from "../src/ui/device-storage.ts";
+import { DeviceStore, MissingEncryptedDataError, decodeData, pathParts, saveFile, createFolder, listWorkspace, archiveAttachment } from "../src/ui/device-storage.ts";
 import { emptyUsage } from "../src/ui/providers.ts";
 const notFound=()=>new DOMException("missing","NotFoundError");
 class Dir {
@@ -323,4 +323,12 @@ test("speech language and explicit consent are authenticated encrypted settings,
   const invalid=data();invalid.settings.onlineSpeech="yes";invalid.settings.voiceLang="unexpected";
   assert.equal(decodeData(invalid).settings.onlineSpeech,undefined);
   assert.equal(decodeData(invalid).settings.voiceLang,undefined);
+});
+
+test("missing encrypted JSON can be recreated only after explicit empty preparation and password; restoration race is preserved",async()=>{
+ const folder=new Dir(),password="testing-secret-password-123";const old=new DeviceStore(folder);await old.load();await old.enableEncryption(data(),password);const original=await (await folder.getFileHandle("side-hustle-data.json")).getFile();await folder.removeEntry("side-hustle-data.json");
+ await assert.rejects(old.save(data()),MissingEncryptedDataError);const missing=new DeviceStore(folder);await assert.rejects(missing.load(password,true),MissingEncryptedDataError);
+ await missing.prepareEmpty();assert.equal(folder.children.has("side-hustle-data.json"),false);const restored=await folder.getFileHandle("side-hustle-data.json",{create:true});restored.value=original;
+ await assert.rejects(missing.enableEncryption({...data(),history:[]},password),/changed outside/);assert.equal(await restored.value.text(),await original.text());
+ await assert.rejects(new DeviceStore(folder).prepareEmpty(),/now exists/);await folder.removeEntry("side-hustle-data.json");const fresh=new DeviceStore(folder);await fresh.prepareEmpty();const clean={...data(),history:[],activeId:"",sessionSources:{}};await fresh.enableEncryption(clean,password);assert.equal((await new DeviceStore(folder).load(password,true)).history.length,0);
 });

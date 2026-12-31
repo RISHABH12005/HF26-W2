@@ -88,7 +88,7 @@ export async function attachment(file:File, token:string, vision:string, signal:
   const extract=async (item:File):Promise<Source>=>bridgeRequest("extract",token,{
     ...await filePayload(item),visionModel:vision.trim()
   },fetch,signal);
-  if(/\.(docx|pptx)$/i.test(file.name))return readOffice(file,signal);
+  if(/\.(docx|pptx|xlsx)$/i.test(file.name))return readOffice(file,signal);
   if(/\.pdf$/i.test(file.name)){
     try{return await readPdf(file,signal);}
     catch(error){
@@ -108,8 +108,8 @@ export async function attachment(file:File, token:string, vision:string, signal:
     if(file.size>200_000_000)throw Error("Choose a video up to 200 MB for local frame sampling.");
     return {...base,label:method+" · sampled frames only · "+file.name,...await frames(file,extract,signal)};
   }
-  if(!/\.(pdf|docx|png|jpe?g|webp|bmp|tiff?)$/i.test(file.name))throw Error("Choose PDF, DOCX, PPTX, UTF-8 text, captions, image or video.");
-  if(!token)throw Error("Image and scanned PDF reading requires the local companion. See + → Local companion.");
+  if(!/\.(pdf|docx|png|jpe?g|webp|bmp|tiff?)$/i.test(file.name))throw Error("Choose PDF, DOCX, PPTX, XLSX, UTF-8 text, captions, image or video.");
+  if(!token)throw Error("Image and scanned PDF reading requires the local companion. Open /tools → Local companion.");
   const result=await extract(file);
   return {...result,id:base.id,label:(/\.docx$/i.test(file.name)?"DOCX":/\.pdf$/i.test(file.name)?"PDF":method)+" · "+file.name};
 }
@@ -139,7 +139,7 @@ export async function folderAttachment(entries:import("./workspace-import.ts").I
   let body="Selected folder: "+root+"\nFile inventory ("+files.length+"): \n"+names.join("\n");
   let readable=0, failures=0, omitted=0, truncated=false;
   // Read bounded excerpts from at most twelve files, prioritizing documents and code.
-  const relevant=files.filter(e=>/\.(txt|md|csv|json|xml|ya?ml|log|py|js|ts|tsx|html|css|java|c|cpp|rs|go|sql|srt|vtt|pdf|docx|pptx|png|jpe?g|webp|bmp|tiff?)$/i.test(e.file.name));
+  const relevant=files.filter(e=>/\.(txt|md|csv|json|xml|ya?ml|log|py|js|ts|tsx|html|css|java|c|cpp|rs|go|sql|srt|vtt|pdf|docx|pptx|xlsx|png|jpe?g|webp|bmp|tiff?)$/i.test(e.file.name));
   for(const entry of relevant.slice(0,12)){
     signal.throwIfAborted();
     try{

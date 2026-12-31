@@ -1,5 +1,5 @@
-import { Activity, Check, ChevronRight, Cloud, Cpu, FolderOpen, Search, Settings2, X } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { Activity, Check, Info, ChevronDown, ChevronRight, Cloud, Cpu, FolderOpen, Search, Settings2, X, ShieldCheck, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 export type SettingsTab="connection"|"storage"|"usage";
 const tabs = [
@@ -9,7 +9,7 @@ const tabs = [
 ] as const;
 
 export function SettingsHeader({onClose}:{onClose:()=>void}) {
-  return <div className="term-palette-title settings-header"><span className="settings-header-icon"><Settings2 size={19}/></span><div className="settings-header-text"><strong>Settings</strong><small>Manage your AI workspace</small></div><button type="button" onClick={onClose} aria-label="Close settings" title="Close (Esc)"><X size={17}/></button></div>;
+  return <div className="term-palette-title settings-header"><span className="settings-header-icon"><Settings2 size={19}/></span><div className="settings-header-text"><strong>Settings</strong></div><button type="button" onClick={onClose} aria-label="Close settings" title="Close (Esc)"><X size={17}/></button></div>;
 }
 
 export function SettingsTabs({active,tokenCount,onChange}:{active:SettingsTab;tokenCount:number;onChange:(tab:SettingsTab)=>void}) {
@@ -24,8 +24,8 @@ export function SettingsTabs({active,tokenCount,onChange}:{active:SettingsTab;to
 
 export function ProviderModeCards({local,busy,onLocal,onCloud}:{local:boolean;busy:boolean;onLocal:()=>void;onCloud:()=>void}) {
   return <div className="provider-modes settings-provider-modes">
-    <button type="button" aria-pressed={local} disabled={busy} onClick={onLocal}><span className="settings-card-icon"><Cpu size={20}/></span><span className="settings-card-copy"><strong>Local device</strong><small>Installed Ollama models</small></span><span className="settings-card-check">{local?<Check size={15}/>:<ChevronRight size={15}/>}</span></button>
-    <button type="button" aria-pressed={!local} disabled={busy} onClick={onCloud}><span className="settings-card-icon"><Cloud size={20}/></span><span className="settings-card-copy"><strong>API / custom</strong><small>Cloud and compatible servers</small></span><span className="settings-card-check">{!local?<Check size={15}/>:<ChevronRight size={15}/>}</span></button>
+    <button type="button" aria-pressed={local} disabled={busy} onClick={onLocal}><span className="settings-card-icon"><Cpu size={20}/></span><span className="settings-card-copy"><strong>Local device</strong><small>Installed models</small></span><span className="settings-card-check">{local?<Check size={15}/>:<ChevronRight size={15}/>}</span></button>
+    <button type="button" aria-pressed={!local} disabled={busy} onClick={onCloud}><span className="settings-card-icon"><Cloud size={20}/></span><span className="settings-card-copy"><strong>API / custom</strong><small>Your API key or URL</small></span><span className="settings-card-check">{!local?<Check size={15}/>:<ChevronRight size={15}/>}</span></button>
   </div>;
 }
 
@@ -37,12 +37,35 @@ export function matchingModels(models:readonly ModelChoice[],query:string,select
   return {matches,options:current&&!matches.some(item=>item.id===selected)?[current,...matches]:matches};
 }
 
+export function SavedConnectionCard({label,model,busy,connected,onReplace,onDelete}:{label:string;model:string;busy:boolean;connected:boolean;onReplace:()=>void;onDelete:()=>void}){
+  return <section className="saved-connection" aria-label="Saved API"><div className="saved-connection-top"><span className="saved-connection-icon"><ShieldCheck size={20}/></span><div><strong>{label}</strong><small>{connected?"Connected · encrypted":"Saved · encrypted"}</small></div></div>{model&&!connected&&<p className="saved-connection-model" title={model}>{model}</p>}<div className="saved-connection-actions"><button type="button" disabled={busy} onClick={onReplace}><Pencil size={15}/> Replace</button><button type="button" disabled={busy} onClick={onDelete}><Trash2 size={15}/> Delete</button></div></section>;
+}
+
 export function SettingsModelPicker({models,model,busy,onChange}:{models:readonly ModelChoice[];model:string;busy:boolean;onChange:(id:string)=>void}){
-  const [query,setQuery]=useState("");
-  const {matches,options}=matchingModels(models,query,model);
-  return <>
-    {models.length>8&&<div className="settings-model-search"><Search size={16} aria-hidden="true"/><input type="search" value={query} disabled={busy} placeholder="Find a detected model…" aria-label="Search detected models" onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" onClick={()=>setQuery("")} title="Clear model search" aria-label="Clear model search"><X size={15}/></button>}</div>}
-    <label>Detected models · {models.length}<select disabled={busy} value={model} onChange={event=>onChange(event.target.value)}>{options.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-    {query.trim()&&<small className="settings-model-results" role="status">{matches.length?matches.length+" matching models":"No matching models. Your current selection is preserved."}</small>}
-  </>;
+  const [query,setQuery]=useState("");const [open,setOpen]=useState(false);const [active,setActive]=useState(0);
+  const id=useId(),input=useRef<HTMLInputElement>(null),list=useRef<HTMLDivElement>(null);
+  const {matches}=matchingModels(models,query,model);
+  const selected=models.find(item=>item.id===model);
+  const index=Math.min(active,Math.max(0,matches.length-1));
+  function close(){setOpen(false);setQuery("");}
+  function show(){if(!busy&&!open){setOpen(true);setQuery("");setActive(Math.max(0,models.findIndex(item=>item.id===model)));}}
+  function choose(item:ModelChoice){if(busy)return;onChange(item.id);close();}
+  useEffect(()=>{if(busy)close();},[busy]);
+  useEffect(()=>{if(open)list.current?.children[index]?.scrollIntoView({block:"nearest"});},[open,index,query]);
+  function navigate(event:KeyboardEvent<HTMLInputElement>){
+    if(event.key==="Escape"&&open){event.preventDefault();event.stopPropagation();close();return;}
+    if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();if(!open){show();return;}const step=event.key==="ArrowDown"?1:-1;setActive(Math.max(0,Math.min(matches.length-1,index+step)));return;}
+    if(event.key==="Enter"&&open){event.preventDefault();if(matches[index])choose(matches[index]);}
+  }
+  return <section className="detected-models" aria-label="Detected models"><div className="detected-models-heading"><strong>Detected models</strong><span>{models.length} available</span></div>
+    <div className="model-combobox" onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))close();}}>
+      <div className="model-combobox-field"><Search size={16} aria-hidden="true"/><input ref={input} role="combobox" aria-label="Choose or search model" aria-autocomplete="list" aria-expanded={open} aria-controls={id} aria-activedescendant={open&&matches.length?`${id}-${index}`:undefined} autoComplete="off" disabled={busy} value={open?query:selected?.label||""} placeholder={open?"Search models…":"Choose a model"} onFocus={show} onClick={show} onChange={event=>{setOpen(true);setQuery(event.target.value);setActive(0);}} onKeyDown={navigate}/><button type="button" aria-label={open?"Close model list":"Open model list"} tabIndex={-1} disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>{if(open)close();else{show();input.current?.focus();}}}><ChevronDown size={17}/></button></div>
+      {open&&<div className="model-combobox-list" id={id} ref={list} role="listbox" aria-label="Available models">{matches.map((item,i)=><div key={item.id} id={`${id}-${i}`} role="option" aria-selected={item.id===model} className={i===index?"active":undefined} title={item.id} onMouseEnter={()=>setActive(i)} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}><span>{item.label}</span>{item.id===model&&<Check size={15}/>}</div>)}{!matches.length&&<p role="status">No matching models.</p>}</div>}
+    </div>
+  </section>;
+}
+
+export function InfoTip({label,text}:{label:string;text:string}){
+  const [open,setOpen]=useState(false),id=useId();
+  return <span className={"info-tip"+(open?" open":"")} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setOpen(false);}}><button type="button" aria-label={label} aria-describedby={id} onClick={()=>setOpen(v=>!v)} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setOpen(false);event.currentTarget.blur();}}}><Info size={14}/></button><span role="tooltip" id={id}>{text}</span></span>;
 }

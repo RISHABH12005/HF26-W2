@@ -1,5 +1,5 @@
 import type {attachmentEvents} from "./ComposerAttachments";
-import { Mic, ArrowUp, ChevronDown, Command, Cpu } from "lucide-react";
+import { ArrowUp, ChevronDown, Command, Cpu } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 type Props = {
@@ -32,7 +32,7 @@ export function WelcomeScreen({tools,input,inputRef,onChange,onKeyDown,onVoice,o
       <h1 id="welcome-title" className="term-logo">My <span>AI</span></h1>
       <p className="term-subtitle">What would you like to work on today?</p>
     </div>
-    <form {...tools?.events} className="term-welcome-input welcome-composer" onSubmit={event=>{event.preventDefault();onSend();}}>
+    <form {...tools?.events} className="term-welcome-input welcome-composer" onSubmit={event=>{event.preventDefault();if(input.trim()&&!busy&&!tools?.listening)onSend();}}>
       {slashMenu}
       {tools?.details}
       <label className="welcome-sr-only" htmlFor="welcome-message">Message My AI</label>
@@ -47,8 +47,7 @@ export function WelcomeScreen({tools,input,inputRef,onChange,onKeyDown,onVoice,o
         <div className="welcome-control-spacer"/>
         <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={18}/></button>
       {tools?.button}
-      {!tools?.listening&&input.trim()&&<button type="button" className="welcome-command direct-mic" disabled={busy} onClick={onVoice} aria-label="Dictate additional text" title="Dictate additional text"><Mic size={17}/></button>}
-        {tools?.listening?<button type="button" className="term-interrupt dictating" onClick={event=>{event.preventDefault();onVoice();}} aria-label="Stop dictation"><Mic size={18}/></button>:!input.trim()?<button type="submit" disabled={busy} aria-label="Dictate" title="Dictate" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>}
+      {input.trim()&&!tools?.listening&&<button type="submit" disabled={busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>}
       </div>
     </form>
     {!storageReady&&<div className="term-provider-note">{storageLocked?"Your local data is locked":storageSetup?"Password encryption required":"Choose where to save your data"} <button type="button" onClick={onStorage}>{storageLocked?"Unlock →":storageSetup?"Set password →":"Select folder →"}</button></div>}

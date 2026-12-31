@@ -30,7 +30,7 @@
     display:flex;position:absolute;bottom:10px;right:12px;
     padding:0;min-height:0;border:0;background:none;
   }
-  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt):not(.quick-tools):not(.attachment-folder):not(.voice-conversation):not(.direct-mic) {display:none}
+  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt):not(.composer-control-menu) {display:none}
   .terminal-app .welcome-composer textarea[id] {padding-right:102px}
 }
 .terminal-app .term-palette.compact-tools {width:min(100%,318px)}
@@ -89,11 +89,8 @@
 /* Retain the original composer position and visual tokens. Only native
    attachment/folder and direct voice controls are displayed on desktop. */
 @media (min-width:651px) {
-  .terminal-app .welcome-composer .welcome-controls > .attachment-folder,
-  .terminal-app .welcome-composer .welcome-controls > .voice-conversation,
-  .terminal-app .welcome-composer .welcome-controls > .direct-mic {display:grid}
-  .terminal-app .welcome-composer textarea[id] {padding-right:165px}
-  .terminal-app .welcome-composer:has(.direct-mic) textarea[id] {padding-right:205px}
+  .terminal-app .welcome-composer .welcome-controls > .composer-control-menu {display:block}
+  .terminal-app .welcome-composer textarea[id] {padding-right:138px}
 }
 .terminal-app .voice-running {color:var(--accent)}
 .composer-attachments {display:flex;gap:5px;flex-wrap:wrap;padding:7px 12px 2px;max-height:120px;overflow:auto}
@@ -118,3 +115,6 @@
 .chat-diagram svg {display:block;max-width:none;margin:auto}
 .chat-diagram figcaption,.diagram-unsupported {font-size:11px;color:#a9abb4;padding:5px;display:block;white-space:normal}
 .diagram-source summary {font-size:12px;color:var(--accent);padding:8px;cursor:pointer}
+
+/* The two small choice menus must not be clipped by the composer border. */
+.terminal-app .welcome-composer:has(.composer-action-popover){overflow:visible;z-index:5}

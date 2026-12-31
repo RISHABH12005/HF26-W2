@@ -22,7 +22,7 @@ test("settings header uses real close callback and accessible title",()=>{
   const header=SettingsHeader({onClose:()=>closed=true});
   const html=renderToStaticMarkup(header);
   assert.match(html,/Close settings/);
-  assert.match(html,/Manage your AI workspace/);
+  assert.match(html,/Settings/);
   all(header).find(x=>x.type==="button").props.onClick();
   assert.equal(closed,true);
 });
@@ -56,15 +56,19 @@ test("search only filters discovered models and preserves an unmatched selection
   assert.deepEqual(matchingModels(models,"nothing",models[1].id),{matches:[],options:[models[1]]});
   assert.deepEqual(matchingModels(models,"",models[0].id).options,models);
   const html=renderToStaticMarkup(createElement(SettingsModelPicker,{models:Array.from({length:9},(_,i)=>({id:String(i),label:"Model "+i})),model:"0",busy:false,onChange(){}}));
-  assert.match(html,/Search detected models/);
-  assert.equal((html.match(/<option/g)||[]).length,9);
+  assert.match(html,/role="combobox"/);
+  assert.match(html,/Choose or search model/);
+  assert.match(html,/value="Model 0"/);
+  assert.equal((html.match(/role="combobox"/g)||[]).length,1);
+  assert.doesNotMatch(html,/<select|Search detected models/);
 });
 test("settings usage visualization is based on real counts and navigation stays outside scroll pane",()=>{
   const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
   assert.match(app,/<SettingsTabs active=\{settingsTab\} tokenCount=\{tokenCount\} onChange=\{tab=>\{if\(!storageBusy\)setSettingsTab\(tab\);\}\}\/>\s*<div className="term-settings compact-settings"/);
   assert.match(app,/100\*totals.inputTokens\/tokenCount/);
   assert.match(app,/100\*totals.outputTokens\/tokenCount/);
-  assert.match(app,/No percentage will be invented/);
+  assert.match(app,/Not reported/);
+  assert.match(app,/totals.unknownRequests===totals.requests\?"Unknown"/);
 });
 
 test("usage settings rely on the tabs rather than a redundant back button",()=>{
@@ -85,7 +89,7 @@ test("storage UI shows deletion protection, password encryption, and locked stat
   const src=readFileSync(new URL("../src/ui/StorageSettings.tsx",import.meta.url),"utf8");
   const out=transformSync(src,{loader:"tsx",jsx:"automatic",format:"cjs"});
   const module={exports:{}};
-  new Function("require","module","exports",out.code)(require,module,module.exports);
+  new Function("require","module","exports",out.code)(name=>name==="./SettingsControls"?mod.exports:require(name),module,module.exports);
   const {StorageSettings}=module.exports;
   const props={folderName:"Code",ready:true,busy:false,opening:false,saveFailed:false,status:"Saved to device",supported:true,error:"",encrypted:false,protectedFromDeletion:true};
   const normal=renderToStaticMarkup(createElement(StorageSettings,{...props,folderName:undefined,setupName:"Code",migrating:true,ready:false}));
@@ -111,4 +115,11 @@ test("app never activates an unencrypted folder or autosaves before password set
   assert.match(app,/encryptionSetup.current=\{target,data,migrateLegacy/);
   assert.doesNotMatch(app,/if \(!existing\) await target.save/);
   assert.match(app,/target.load\(password,password!==undefined\|\|expectedEncrypted\)/);
+});
+
+test("saved API card exposes only explicit replacement and deletion, not credentials",()=>{
+ const calls=[];const card=mod.exports.SavedConnectionCard({label:"Example provider",model:"example-model",busy:false,connected:true,onReplace:()=>calls.push("replace"),onDelete:()=>calls.push("delete")});
+ const buttons=all(card).filter(x=>x.type==="button");assert.equal(buttons.length,2);buttons.forEach(x=>x.props.onClick());assert.deepEqual(calls,["replace","delete"]);
+ const html=renderToStaticMarkup(card);assert.match(html,/Example provider/);assert.match(html,/Connected · encrypted/);assert.doesNotMatch(html,/password|Restore|Remember API/);
+ assert.ok(all(mod.exports.SavedConnectionCard({label:"Test",model:"m",busy:true,connected:false,onReplace(){},onDelete(){}})).filter(x=>x.type==="button").every(x=>x.props.disabled));
 });

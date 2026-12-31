@@ -1,5 +1,5 @@
 export type ProviderName = "ollama" | "openai" | "anthropic" | "google" | "openrouter" | "ollama-cloud" | "compatible";
-export type ModelOption = { id: string; label: string; price: { inputPerMillion: number; outputPerMillion: number } | null; billing?: "local" | "free" | "paid" | "cloud" | "unknown" };
+export type ModelOption = { id: string; label: string; price: { inputPerMillion: number; outputPerMillion: number } | null; requestPrice?: number; billing?: "local" | "free" | "paid" | "cloud" | "unknown" };
 export type ModelUsage = { spend: number; unknownRequests: number; inputTokens: number; outputTokens: number; requests: number; missingTokens: number };
 export type UsageLedger = { month: string; models: Record<string, ModelUsage> };
 export type KeyQuota = { limit: number | null; remaining: number | null; reset: string | null; freeTier: boolean | null };
@@ -7,7 +7,7 @@ export const providerNames: Record<ProviderName, string> = { ollama: "Ollama", o
 export const monthKey = () => new Date().toISOString().slice(0, 7);
 export const emptyModelUsage = (): ModelUsage => ({ spend: 0, unknownRequests: 0, inputTokens: 0, outputTokens: 0, requests: 0, missingTokens: 0 });
 export const emptyUsage = (): UsageLedger => ({ month: monthKey(), models: {} });
-export const formatUsd = (amount: number) => amount < 0.01 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`;
+export const formatUsd = (amount: number) => amount===0?"$0":amount>0&&amount<0.0001?"<$0.0001":amount<0.01?`$${amount.toFixed(4)}`:`$${amount.toFixed(2)}`;
 export const validNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 export const percentage = (used: number, limit: number) => Number.isFinite(limit) && limit > 0 ? used / limit * 100 : null;
 export function localUrl(value: string) {
@@ -23,15 +23,25 @@ export function ollamaModel(entry: { name: string; remote_host?: unknown; remote
   const cloud = Boolean(entry.remote_host || entry.remote_model || /(?:^|[-:])cloud(?:$|[-:])/i.test(entry.name));
   return { id: entry.name, label: entry.name, price: null, billing: cloud ? "cloud" : "local" };
 }
+export function modelBilling(model:ModelOption):"local"|"cloud"|"free"|"paid"|"unknown"|"zero" {
+  if(model.billing==="local"||model.billing==="cloud")return model.billing;
+  if(validNumber(model.requestPrice)&&model.requestPrice>0)return "paid";
+  const price=model.price;
+  if(price&&validNumber(price.inputPerMillion)&&validNumber(price.outputPerMillion)){
+    if(price.inputPerMillion>0||price.outputPerMillion>0)return "paid";
+    // Zero token rates alone are not proof of free requests.
+    return model.billing==="free"?"free":"zero";
+  }
+  return model.billing==="free"||model.billing==="paid"?model.billing:"unknown";
+}
 export function billingLabel(provider: ProviderName, model: ModelOption) {
-  if (model.billing === "local") return "Local · free API usage";
-  if (model.billing === "cloud") return "Ollama Cloud · account limits and pricing vary";
-  if (model.billing === "free") return "Free model · provider rate limits may apply";
-  if (model.price) return provider === "google" ? "Paid rate · free tier may be available" : "Paid · usage-based";
-  return "Pricing / free-tier eligibility unknown";
+  const billing=modelBilling(model);
+  if(validNumber(model.requestPrice)&&model.requestPrice>0&&(!model.price||(model.price.inputPerMillion===0&&model.price.outputPerMillion===0)))return "Request fee";
+  return billing==="local"?"Local":billing==="cloud"?"Account limits":billing==="free"?"Free":billing==="zero"?"Zero token rate":billing==="paid"?(provider==="google"?"Paid rate / free tier may apply":"Paid rate"):"Pricing unknown";
 }
 export function getModelBillingLabel(provider: ProviderName, model: ModelOption) {
-  return billingLabel(provider, model) + (model.price ? ` · $${model.price.inputPerMillion} input / $${model.price.outputPerMillion} output per 1M tokens` : "");
+  const label=billingLabel(provider,model),price=model.price;
+  return label+(price?` · $${price.inputPerMillion} input / $${price.outputPerMillion} output per 1M tokens`:"")+(validNumber(model.requestPrice)&&model.requestPrice>0?` · $${model.requestPrice} per request`:"");
 }
 export function readUsage(value: unknown): UsageLedger {
   if (!value || typeof value !== "object") return emptyUsage();

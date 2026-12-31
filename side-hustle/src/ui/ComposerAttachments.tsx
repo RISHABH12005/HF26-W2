@@ -1,5 +1,5 @@
-import {useRef} from "react";
-import {FolderPlus,LoaderCircle,Plus, X} from "lucide-react";
+import {useEffect,useId,useRef,useState} from "react";
+import {FilePlus,FolderPlus,LoaderCircle,Plus, X} from "lucide-react";
 import {captureDrop,type ImportEntry} from "./workspace-import";
 import type {Source} from "./tools";
 
@@ -13,6 +13,9 @@ export type AttachmentControls={
 };
 export function AttachmentButtons({controls}: {controls:AttachmentControls}){
   const files=useRef<HTMLInputElement>(null),folder=useRef<HTMLInputElement>(null);
+  const [open,setOpen]=useState(false),menu=useRef<HTMLDivElement>(null),id=useId();
+  useEffect(()=>{if(controls.busy)setOpen(false);},[controls.busy]);
+  function choose(input:HTMLInputElement|null){setOpen(false);if(controls.ready())input?.click();}
   const directoryProps={webkitdirectory:"",directory:""};
   return <>
     <input ref={files} type="file" multiple hidden aria-label="Choose attachments" onChange={e=>{const result=Array.from(e.currentTarget.files||[]);e.currentTarget.value="";if(result.length)controls.files(result);}}/>
@@ -20,10 +23,10 @@ export function AttachmentButtons({controls}: {controls:AttachmentControls}){
       const result=Array.from(e.currentTarget.files||[]).map(file=>({path:file.webkitRelativePath||file.name,file}));e.currentTarget.value="";
       if(result.length)controls.folder(result);else controls.error("This folder has no files.");
     }}/>
-    <button type="button" className="welcome-command quick-tools" aria-label="Add attachments" title="Attach files (any file type may be selected; unsupported formats are reported)" disabled={controls.busy} onClick={()=>{if(controls.ready())files.current?.click();}}>
-      {controls.reading?<LoaderCircle className="term-spin" size={17}/>:<Plus size={20}/>}
-    </button>
-    <button type="button" className="welcome-command attachment-folder" aria-label="Attach folder" title="Choose a folder; you can also drag folders into the composer" disabled={controls.busy} onClick={()=>{if(controls.ready())folder.current?.click();}}><FolderPlus size={17}/></button>
+    <div ref={menu} className="composer-control-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false);}} onKeyDown={e=>{if(e.key==="Escape"&&open){e.preventDefault();e.stopPropagation();setOpen(false);menu.current?.querySelector("button")?.focus();}}}>
+      <button type="button" className="welcome-command quick-tools" aria-label="Add attachments" title="Attach files or folder" aria-expanded={open} aria-controls={id} disabled={controls.busy} onClick={()=>{if(controls.ready())setOpen(v=>!v);}}>{controls.reading?<LoaderCircle className="term-spin" size={17}/>:<Plus size={20}/>}</button>
+      {open&&<div id={id} className="composer-action-popover" role="group" aria-label="Attachments"><button type="button" onClick={()=>choose(files.current)}><FilePlus size={16}/> Files</button><button type="button" onClick={()=>choose(folder.current)}><FolderPlus size={16}/> Folder</button></div>}
+    </div>
   </>;
 }
 export function attachmentEvents(controls:AttachmentControls){

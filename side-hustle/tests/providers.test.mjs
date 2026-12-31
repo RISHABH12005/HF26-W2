@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { localUrl, ollamaModel, billingLabel, recordUsage, emptyUsage, providerUsage, readUsage, percentage } from "../src/ui/providers.ts";
+import { localUrl, ollamaModel, billingLabel, modelBilling, getModelBillingLabel, formatUsd, recordUsage, emptyUsage, providerUsage, readUsage, percentage } from "../src/ui/providers.ts";
 
 test("Ollama endpoint accepts only loopback origins", () => {
   assert.equal(localUrl("http://localhost:11434/"), "http://localhost:11434");
@@ -46,4 +46,21 @@ test("last measured context survives reload without a manual limit",()=>{
   const recorded={"ollama:qwen":lastUsage(750,274,4096)};
   assert.deepEqual(readLastUsages(JSON.parse(JSON.stringify(recorded))),recorded);
   assert.equal(contextUsage(readLastUsages({"ollama:qwen":{input:1,output:2,context:"4096"}})["ollama:qwen"]),null);
+});
+
+test("zero token rates, known free models, tiny nonzero and unknown billing are distinguished",()=>{
+ const base={id:"test",label:"test",price:{inputPerMillion:0,outputPerMillion:0}};
+ assert.equal(modelBilling({...base,billing:"free"}),"free");assert.equal(billingLabel("openrouter",{...base,billing:"free"}),"Free");
+ assert.equal(modelBilling(base),"zero");assert.equal(billingLabel("openrouter",base),"Zero token rate");
+ assert.equal(modelBilling({...base,billing:"paid"}),"zero");
+ assert.equal(billingLabel("openrouter",{...base,billing:"paid",requestPrice:0.01}),"Request fee");
+ const tiny={...base,price:{inputPerMillion:0.000001,outputPerMillion:0}};assert.equal(modelBilling(tiny),"paid");assert.match(getModelBillingLabel("openrouter",tiny),/0.000001/);
+ assert.equal(billingLabel("compatible",{...base,price:null}),"Pricing unknown");
+});
+
+test("usage costs avoid repeated zero decimals and never round small positive charges to zero",()=>{assert.equal(formatUsd(0),"$0");assert.equal(formatUsd(0.000001),"<$0.0001");assert.equal(formatUsd(0.01),"$0.01");});
+
+test("monthly provider usage counts six reported responses, not all providers or history rows",()=>{
+ let ledger=emptyUsage();for(let i=0;i<5;i++)ledger=recordUsage(ledger,"openrouter","openrouter/free",250,900,0);ledger=recordUsage(ledger,"openrouter","openrouter/free",348,947,0);
+ ledger=recordUsage(ledger,"other","unrelated",9,11,1);const usage=providerUsage(readUsage(ledger),"openrouter");assert.equal(usage.requests,6);assert.equal(usage.inputTokens,1598);assert.equal(usage.outputTokens,5447);assert.equal(usage.inputTokens+usage.outputTokens,7045);assert.equal(usage.spend,0);assert.equal(usage.missingTokens,0);assert.equal(usage.unknownRequests,0);
 });

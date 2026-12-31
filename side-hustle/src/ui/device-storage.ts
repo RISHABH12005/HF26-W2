@@ -20,6 +20,7 @@ export type DeviceData = {
   savedApi?: SavedApi;
 };
 const FILE = "side-hustle-data.json";
+export class MissingEncryptedDataError extends Error {constructor(){super("Encrypted data file is missing. Restore a backup or explicitly create a new workspace. Nothing was overwritten.");this.name="MissingEncryptedDataError";}}
 const OPTIONS = {mode:"readwrite"} as const;
 const picker = () => (window as Window & {showDirectoryPicker?: (options: {mode:"readwrite"; id:string})=>Promise<DeviceFolder>}).showDirectoryPicker;
 export const supported = () => typeof picker() === "function";
@@ -125,9 +126,16 @@ export class DeviceStore {
         if(requireEncrypted)throw Error("The encrypted file has changed. Nothing was overwritten.");
         data=decodeData(parsed);
       }
-    }else if(requireEncrypted)throw Error("The encrypted data file is missing. Restore it from a backup or choose another folder. Nothing was overwritten.");
+    }else if(requireEncrypted)throw new MissingEncryptedDataError();
     this.previous=raw;this.loaded=true;this.deletionProtected=data?.deletionProtected===true;
     return data;
+  }
+  /** Deliberately start fresh only after confirming no JSON exists. The
+   * normal optimistic check also rejects a file restored during password setup. */
+  async prepareEmpty(){
+    this.loaded=false;this.storageKey=null;
+    if(await readRaw(this.folder)!==null)throw Error("A data file now exists. Open or unlock it instead; nothing was overwritten.");
+    this.previous=null;this.loaded=true;this.deletionProtected=true;
   }
   private enqueue(task:()=>Promise<void>){
     const next=this.queue.then(()=>navigator.locks ? navigator.locks.request("side-hustle-write",task) : task());
@@ -136,7 +144,9 @@ export class DeviceStore {
   }
   private async check(){
     if(!this.loaded)throw Error("Unlock or open the data file before saving.");
-    if(await readRaw(this.folder)!==this.previous)throw Error("The local data file changed outside this tab. Reopen the folder before saving again.");
+    const actual=await readRaw(this.folder);
+    if(actual===null&&this.previous!==null&&this.requireEncryption)throw new MissingEncryptedDataError();
+    if(actual!==this.previous)throw Error("The local data file changed outside this tab. Reopen the folder before saving again.");
   }
   private async commit(serialized:string){
     await write(await this.folder.getFileHandle(FILE,{create:true}),serialized);

@@ -14,7 +14,7 @@ function crc32(bytes:Uint8Array){
   for(const byte of bytes)crc=(crc>>>8)^table[(crc^byte)&255];
   return (crc^0xffffffff)>>>0;
 }
-function malformed():never{throw Error("Choose a valid, unencrypted DOCX or PPTX file.");}
+function malformed():never{throw Error("Choose a valid, unencrypted DOCX, PPTX or XLSX file.");}
 
 /** Non-extracting, bounded ZIP reader for exact OOXML parts only. */
 export async function readOfficeEntries(file:File,select:(name:string)=>boolean,signal?:AbortSignal){
@@ -92,7 +92,63 @@ function paragraphs(xml:string,namespace:string){
   return lines.join("\n");
 }
 
+const SHEET_NS="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const OFFICE_REL_NS="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PACKAGE_REL_NS="http://schemas.openxmlformats.org/package/2006/relationships";
+function officeXml(xml:string){
+  const doc=new DOMParser().parseFromString(xml,"application/xml");
+  if(doc.getElementsByTagName("parsererror").length)return malformed();
+  return doc;
+}
+function sheetNodes(root:Document|Element,name:string){return Array.from(root.getElementsByTagNameNS(SHEET_NS,name));}
+function sheetText(root:Element){return sheetNodes(root,"t").map(node=>node.textContent||"").join("");}
+/** Read visible worksheet cell excerpts only; never evaluate formulas, macros,
+ * external relationships or hyperlinks. Cached numeric/date values are raw. */
+export async function readSpreadsheet(file:File,signal?:AbortSignal):Promise<Source>{
+  const entries=await readOfficeEntries(file,name=>name==="xl/workbook.xml"||name==="xl/_rels/workbook.xml.rels"||name==="xl/sharedStrings.xml"||/^xl\/worksheets\/sheet[1-9]\d*\.xml$/.test(name),signal);
+  const workbookXml=entries.get("xl/workbook.xml"),relXml=entries.get("xl/_rels/workbook.xml.rels");
+  if(!workbookXml||!relXml)return malformed();
+  const workbook=officeXml(workbookXml),rels=officeXml(relXml);
+  const paths=new Map<string,string>();
+  for(const rel of Array.from(rels.getElementsByTagNameNS(PACKAGE_REL_NS,"Relationship"))){
+    if(rel.getAttribute("TargetMode")==="External"||!(rel.getAttribute("Type")||"").endsWith("/worksheet"))continue;
+    const id=rel.getAttribute("Id")||"",target=rel.getAttribute("Target")||"";
+    const safe=target.startsWith("/")?target.slice(1):"xl/"+target;
+    if(id&&/^xl\/worksheets\/sheet[1-9]\d*\.xml$/.test(safe))paths.set(id,safe);
+  }
+  const sharedXml=entries.get("xl/sharedStrings.xml");
+  const shared=sharedXml?sheetNodes(officeXml(sharedXml),"si").map(sheetText):[];
+  const sheets=sheetNodes(workbook,"sheet").filter(sheet=>!sheet.getAttribute("state")||sheet.getAttribute("state")==="visible");
+  let text="",truncated=sheets.length>20,cells=0;
+  for(const sheet of sheets.slice(0,20)){
+    signal?.throwIfAborted();
+    const path=paths.get(sheet.getAttributeNS(OFFICE_REL_NS,"id")||"");
+    const xml=path?entries.get(path):undefined;
+    if(!xml){truncated=true;continue;}
+    const doc=officeXml(xml),data=sheetNodes(doc,"sheetData")[0];
+    if(!data)continue;
+    let content="";
+    for(const row of sheetNodes(data,"row")){
+      signal?.throwIfAborted();const values:string[]=[];
+      for(const cell of sheetNodes(row,"c")){
+        if(++cells>5000||text.length+content.length>MAX_TEXT){truncated=true;break;}
+        const type=cell.getAttribute("t"),raw=sheetNodes(cell,"v")[0]?.textContent||"";
+        const value=type==="s"?(/^\d+$/.test(raw)?shared[Number(raw)]||"":""):type==="inlineStr"?sheetText(cell):type==="b"?(raw==="1"?"TRUE":raw==="0"?"FALSE":raw):raw;
+        const formula=!!sheetNodes(cell,"f").length;
+        if(value||formula)values.push((cell.getAttribute("r")||"cell")+"="+(value||"[formula without cached result]")+(formula&&value?" [cached formula result]":""));
+      }
+      if(values.length)content+=values.join(" | ")+"\n";
+      if(cells>5000||text.length+content.length>MAX_TEXT)break;
+    }
+    if(content)text+="Worksheet: "+(sheet.getAttribute("name")||"Unnamed")+"\n"+content+"\n";
+    if(cells>5000||text.length>MAX_TEXT)break;
+  }
+  if(!text.trim())throw Error("No readable visible spreadsheet cells found.");
+  return {id:crypto.randomUUID(),kind:"file",label:"XLSX · "+file.name,text:text.slice(0,MAX_TEXT),truncated:truncated||text.length>MAX_TEXT};
+}
+
 export async function readOffice(file:File,signal?:AbortSignal):Promise<Source>{
+  if(/\.xlsx$/i.test(file.name))return readSpreadsheet(file,signal);
   const slides=/\.pptx$/i.test(file.name);
   const entries=await readOfficeEntries(file,slides?name=>/^ppt\/slides\/slide[1-9]\d*\.xml$/.test(name):name=>name==="word/document.xml",signal);
   let text="",truncated=false;

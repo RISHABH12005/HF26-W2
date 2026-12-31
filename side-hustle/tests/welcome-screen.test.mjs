@@ -64,7 +64,7 @@ test("busy controls and blank messages cannot be sent, and auto-sizing has a fal
   for(const label of ["Select AI model","Send message"])assert.equal(busy.find(e=>e.props["aria-label"]===label).props.disabled,true);
   const blank=elements(WelcomeScreen(props({input:"  "})));
   assert.equal(blank.find(e=>e.props["aria-label"]==="Send message"),undefined);
-  assert.ok(blank.find(e=>e.props["aria-label"]==="Dictate"));
+  assert.equal(blank.find(e=>e.props["aria-label"]==="Dictate"),undefined);
   const css=readFileSync(new URL("../src/ui/styles.css",import.meta.url),"utf8");
   assert.match(css,/welcome-composer textarea \{min-height:76px;max-height:min\(320px,40dvh\);resize:vertical/);
   assert.match(css,/field-sizing:content;resize:none/);
@@ -84,7 +84,7 @@ test("new-session toolbar is hidden on desktop but retained for mobile",()=>{
   const html=renderToStaticMarkup(WelcomeScreen(props({models:[{id:"local",label:"Local model"}],model:"local"})));
   assert.match(html,/aria-label="Select AI model"/);
   assert.match(html,/aria-label="Open commands"/);
-  assert.match(html,/aria-label="Dictate"/);
+  assert.doesNotMatch(html,/aria-label="Dictate"/);
 });
 
 test("locked data has a clear unlock path on the welcome screen",()=>{
@@ -93,11 +93,7 @@ test("locked data has a clear unlock path on the welcome screen",()=>{
   assert.match(html,/Unlock →/);
 });
 
-test("stopping live dictation preserves the draft without submitting the form",()=>{
-  const events=[];
-  const ui=WelcomeScreen(props({input:"नमस्ते",tools:{listening:true},onVoice:()=>events.push("stop"),onSend:()=>events.push("send")}));
-  const stop=elements(ui).find(e=>e.props["aria-label"]==="Stop dictation");
-  assert.equal(stop.props.type,"button");
-  stop.props.onClick({preventDefault(){events.push("prevent");}});
-  assert.deepEqual(events,["prevent","stop"]);
+test("dictating does not submit and there is no duplicate microphone",()=>{
+  const events=[];const ui=WelcomeScreen(props({input:"नमस्ते",tools:{listening:true},onVoice:()=>events.push("stop"),onSend:()=>events.push("send")}));
+  const all=elements(ui);assert.equal(all.find(e=>e.props["aria-label"]==="Stop dictation"),undefined);assert.equal(all.find(e=>e.props["aria-label"]==="Send message"),undefined);all.find(e=>e.type==="form").props.onSubmit({preventDefault(){}});assert.deepEqual(events,[]);
 });

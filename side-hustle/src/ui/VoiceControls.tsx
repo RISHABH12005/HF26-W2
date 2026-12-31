@@ -1,11 +1,15 @@
 import {AudioLines,Mic,MicOff,Square,Volume2} from "lucide-react";
+import {useEffect,useId,useRef,useState} from "react";
 import type {useVoiceConversation} from "./useVoiceConversation";
 
-export function VoiceConversationButton({voice,disabled,start}:{voice:ReturnType<typeof useVoiceConversation>;disabled:boolean;start:()=>void}){
-  const active=voice.phase!=="idle";
-  return <button type="button" className={"welcome-command voice-conversation"+(active?" voice-running":"")} aria-label={active?"End voice conversation":"Start voice conversation"} title={active?"End voice conversation":"Talk with My AI (spoken replies)"} disabled={disabled&&!active} onClick={active?voice.stop:start}>
-    {active?<Square size={15} fill="currentColor"/>:<AudioLines size={19}/>}
-  </button>;
+export function VoiceConversationButton({voice,listening,disabled,start,dictate}:{voice:ReturnType<typeof useVoiceConversation>;listening:boolean;disabled:boolean;start:()=>void;dictate:()=>void}){
+  const active=voice.phase!=="idle"||listening;
+  const [open,setOpen]=useState(false),menu=useRef<HTMLDivElement>(null),id=useId();
+  useEffect(()=>{if(active||disabled)setOpen(false);},[active,disabled]);
+  return <div ref={menu} className="composer-control-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false);}} onKeyDown={e=>{if(e.key==="Escape"&&open){e.preventDefault();e.stopPropagation();setOpen(false);menu.current?.querySelector("button")?.focus();}}}>
+    <button type="button" className={"welcome-command combined-mic"+(active?" voice-running":"")} aria-label={listening?"Stop dictation":active?"End voice conversation":"Microphone"} aria-expanded={open} aria-controls={id} title={active?"Stop voice":"Dictate or voice chat"} disabled={disabled&&!active} onClick={()=>{if(listening){dictate();return;}if(active){voice.stop();return;}setOpen(v=>!v);}}>{active?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
+    {open&&<div id={id} className="composer-action-popover" role="group" aria-label="Voice"><button type="button" onClick={()=>{setOpen(false);dictate();}}><Mic size={16}/> Dictate</button><button type="button" onClick={()=>{setOpen(false);start();}}><AudioLines size={16}/> Voice chat</button></div>}
+  </div>;
 }
 export function VoiceSessionBar({voice}:{voice:ReturnType<typeof useVoiceConversation>}){
   if(voice.phase==="idle")return null;
@@ -26,4 +30,9 @@ export function SpeechConsent({intent,lang,onLang,online,onStart,onClose}:{inten
     <p>If recognition is unavailable, focus your message and use your OS voice typing (Windows: Win+H).</p>
     <div><button type="button" onClick={()=>onStart(true,lang)}>{online?"Start online recognition":"Allow online recognition & start"}</button><button type="button" onClick={onClose}>Cancel</button></div>
   </div>;
+}
+
+export function PlaybackChoice({issue,onStart,onDictate,onClose}:{issue:{lang:string;alternatives:string[];remoteAvailable:boolean};onStart:(lang:string,online:boolean)=>void;onDictate:()=>void;onClose:()=>void}){
+  const name=(lang:string)=>lang.startsWith("hi")?"Hindi":"English";
+  return <div className="speech-consent" role="dialog" aria-label="Choose playback voice"><strong>{name(issue.lang)} voice unavailable</strong><p>{issue.alternatives.length?"Choose an installed voice to continue.":"No matching device voice. Install one in your system's speech settings or dictate without playback."}</p><div>{issue.alternatives.map(lang=><button type="button" key={lang} onClick={()=>onStart(lang,false)}>Start in {name(lang)}</button>)}{issue.remoteAvailable&&<button type="button" onClick={()=>onStart(issue.lang,true)}>Allow online playback</button>}<button type="button" onClick={onDictate}>Dictate only</button><button type="button" onClick={()=>onStart(issue.lang,false)}>Retry</button><button type="button" onClick={onClose}>Cancel</button></div>{issue.remoteAvailable&&<small>Online playback may send reply text to your browser's voice service.</small>}</div>;
 }

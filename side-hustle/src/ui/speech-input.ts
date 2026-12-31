@@ -24,3 +24,14 @@ export function speechError(error:string){
 export function speechText(event:{results:ArrayLike<ArrayLike<{transcript:string}>>}){
   return Array.from(event.results,r=>r[0]?.transcript||"").join(" ").trim();
 }
+
+export type PlaybackVoice=Pick<SpeechSynthesisVoice,"lang"|"localService">;
+export function playbackVoice<T extends PlaybackVoice>(voices:readonly T[],lang:string,allowOnline=false):T|undefined{
+  const language=lang.toLowerCase().split(/[-_]/)[0];
+  const matching=voices.filter(voice=>voice.lang.toLowerCase().split(/[-_]/)[0]===language);
+  const exact=(voice:T)=>voice.lang.toLowerCase().replace(/_/g,"-")===lang.toLowerCase().replace(/_/g,"-");
+  return matching.find(v=>v.localService&&exact(v))||matching.find(v=>v.localService)||(allowOnline?(matching.find(exact)||matching[0]):undefined);
+}
+export function availablePlaybackLanguages(voices:readonly PlaybackVoice[],preferred:string){
+  return ["hi-IN","en-IN","en-US"].filter(lang=>lang!==preferred&&lang.split("-")[0]!==preferred.split("-")[0]&&!!playbackVoice(voices,lang)).filter((lang,index,all)=>all.findIndex(other=>other.split("-")[0]===lang.split("-")[0])===index);
+}

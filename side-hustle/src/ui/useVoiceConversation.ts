@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {engine,recognitionNeedsConsent,speechError,speechText,type SpeechInput} from "./speech-input";
+import {engine,recognitionNeedsConsent,speechError,speechText,playbackVoice,availablePlaybackLanguages,type SpeechInput} from "./speech-input";
 
 export function useVoiceConversation(options:{enabled:boolean;model:string;lang:string;online:boolean;ask:(text:string)=>Promise<string|undefined>;abort:()=>void;notify:(text:string)=>void;consent:()=>void}){
   const current=useRef(options);current.current=options;
@@ -7,7 +7,9 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
   const timer=useRef<ReturnType<typeof setTimeout>>();
   const epoch=useRef(0), running=useRef(false),mutedRef=useRef(false),replying=useRef(false);
   const [phase,setPhase]=useState<"idle"|"listening"|"thinking"|"speaking"|"muted">("idle");
-  const preferences=useRef({lang:options.lang,online:options.online});
+  const preferences=useRef({lang:options.lang,online:options.online,playbackOnline:false});
+  const pendingPlayback=useRef(false);
+  const [playbackIssue,setPlaybackIssue]=useState<{lang:string;alternatives:string[];remoteAvailable:boolean}|null>(null);
   function cancelCurrent(){
     ++epoch.current;
     clearTimeout(timer.current);
@@ -45,8 +47,8 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
           replying.current=false;
           if(!answer)return end("No reply. Check the chat and connected model.");
           const synth=window.speechSynthesis;
-          const voice=synth?.getVoices().find(v=>v.localService&&v.lang.split(/[-_]/)[0]===lang.slice(0,2));
-          if(!synth||!voice)return end("Reply is in the chat, but no local playback voice is available for this language.");
+          const voice=playbackVoice(synth?.getVoices()||[],lang,preferences.current.playbackOnline);
+          if(!synth||!voice)return end("Your reply is in the chat. Speech playback is no longer available.");
           setPhase("speaking");
           const parts=answer.match(/[\s\S]{1,170}(?:\s|$)|[\s\S]{1,170}/gu)||[];
           function next(){
@@ -55,7 +57,7 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
             if(!part){timer.current=setTimeout(listen,350);return;}
             const line=new SpeechSynthesisUtterance(part);speech.current=line;line.lang=voice!.lang;line.voice=voice!;
             line.onend=()=>{if(active()&&speech.current===line){speech.current=null;next();}};
-            line.onerror=()=>{if(active())end("Local speech playback failed; the reply remains in chat.");};
+            line.onerror=()=>{if(active())end("Speech playback failed; the reply remains in chat.");};
             synth.speak(line);
           }
           next();
@@ -64,24 +66,32 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
       rec.start();
     }catch{end("Could not start the microphone. Check browser permission.");}
   }
-  function start(online=options.online,lang=options.lang){
+  function start(online=options.online,lang=options.lang,playbackOnline=false){
     if(running.current)return;
     if(!current.current.enabled||!current.current.model)return current.current.notify("Connect your model and unlock storage before voice conversation.");
-    if(!window.speechSynthesis?.getVoices().some(v=>v.localService&&v.lang.split(/[-_]/)[0]===lang.slice(0,2)))return current.current.notify("No local playback voice for this language. Install one in your device or select another language in speech settings.");
-    const EngineClass=engine();if(!EngineClass)return current.current.notify("Conversational voice is not supported by this browser.");
-    try{if(recognitionNeedsConsent(new EngineClass(),online))return current.current.consent();}
+    const voices=window.speechSynthesis?.getVoices()||[];
+    if(!playbackVoice(voices,lang,playbackOnline)){
+      pendingPlayback.current=false;
+      setPlaybackIssue({lang,alternatives:availablePlaybackLanguages(voices,lang),remoteAvailable:!!playbackVoice(voices,lang,true)});return;
+    }
+    setPlaybackIssue(null);
+    const EngineClass=engine();if(!EngineClass)return current.current.notify("This browser cannot recognize speech. Use your device's voice typing or a supported browser.");
+    try{if(recognitionNeedsConsent(new EngineClass(),online)){pendingPlayback.current=playbackOnline;return current.current.consent();}}
     catch{return current.current.notify("Speech recognition is unavailable.");}
-    preferences.current={online,lang};
+    pendingPlayback.current=false;
+    preferences.current={online,lang,playbackOnline};
     running.current=true;mutedRef.current=false;listen();
   }
+  function resumeConsent(online:boolean,lang:string){const playbackOnline=pendingPlayback.current;pendingPlayback.current=false;start(online,lang,playbackOnline);}
+  function dismissPlayback(){pendingPlayback.current=false;setPlaybackIssue(null);}
   function mute(){if(!running.current)return;mutedRef.current=true;cancelCurrent();setPhase("muted");}
   function resume(){if(!running.current)return;mutedRef.current=false;listen();}
   function interrupt(){if(!running.current||mutedRef.current)return;cancelCurrent();listen();}
   useEffect(()=>{
-    if(!options.enabled)stop();
+    if(!options.enabled){stop();dismissPlayback();}
     const hide=()=>{if(document.hidden)stop();};
     window.speechSynthesis?.getVoices();document.addEventListener("visibilitychange",hide);
     return ()=>{document.removeEventListener("visibilitychange",hide);stop();};
   },[options.enabled]);
-  return {phase,start,stop,mute,resume,interrupt};
+  return {phase,start,stop,mute,resume,interrupt,playbackIssue,dismissPlayback,resumeConsent};
 }

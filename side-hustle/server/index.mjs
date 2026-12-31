@@ -65,9 +65,9 @@ function estimateCost(provider, model, inputTokens, outputTokens) {
 }
 const CLOUD_PROVIDERS = ["openai", "anthropic", "google", "openrouter", "ollama-cloud"];
 const nonnegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const parseProviderPrice = value => typeof value === "string" && value.trim() !== "" && nonnegative(Number(value)) ? Number(value) : nonnegative(value) ? value : null;
 function openRouterPrice(pricing) {
-  const parse = value => typeof value === "string" && value.trim() !== "" && nonnegative(Number(value)) ? Number(value) : nonnegative(value) ? value : null;
-  const input = parse(pricing?.prompt), output = parse(pricing?.completion);
+  const input = parseProviderPrice(pricing?.prompt), output = parseProviderPrice(pricing?.completion);
   if (input === null || output === null) return null;
   return {inputPerMillion:input * 1e6,outputPerMillion:output * 1e6};
 }
@@ -152,7 +152,7 @@ app.post("/api/models", async (req,res) => {
         supported:entry.architecture?.input_modalities?.includes("text") && entry.architecture?.output_modalities?.includes("text"),
         livePrice:openRouterPrice(entry.pricing),
         free:typeof entry.id === "string" && entry.id.endsWith(":free"),
-        requestPrice: Number(entry.pricing?.request || 0),
+        requestPrice: parseProviderPrice(entry.pricing?.request),
       } : provider === "ollama-cloud" ? {
         id:entry?.model || entry?.name,
         label:entry?.name || entry?.model,
@@ -173,8 +173,10 @@ app.post("/api/models", async (req,res) => {
         && payload.models.some(item => item.name === `models/${entry.id}` && item.supportedGenerationMethods?.includes("generateContent")))
       .map(({id,label,livePrice,free,requestPrice}) => {
         const price = provider === "openrouter" ? livePrice : getPrice(provider,id);
-        const billing = provider === "ollama-cloud" ? "cloud" : provider === "openrouter" && (free || (price?.inputPerMillion === 0 && price?.outputPerMillion === 0 && requestPrice === 0)) ? "free" : price ? "paid" : "unknown";
-        return {id,label,price:price || null,billing};
+        const positiveRate=price&&(price.inputPerMillion>0||price.outputPerMillion>0);
+        const requestFee=typeof requestPrice==="number"&&requestPrice>0;
+        const billing = provider === "ollama-cloud" ? "cloud" : positiveRate||requestFee ? "paid" : provider === "openrouter" && (free || (price?.inputPerMillion === 0 && price?.outputPerMillion === 0 && requestPrice === 0)) ? "free" : "unknown";
+        return {id,label,price:price || null,billing,...(requestFee?{requestPrice}:{})};
       })
       .sort((a,b) => (provider === "openrouter" ? Number(b.billing === "free") - Number(a.billing === "free") : 0) || a.label.localeCompare(b.label));
     if (!models.length) return res.status(502).json({error:"The provider returned no text-generation models for this API key."});
