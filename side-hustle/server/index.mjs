@@ -72,6 +72,10 @@ function openRouterPrice(pricing) {
   if (input === null || output === null) return null;
   return {inputPerMillion:input * 1e6,outputPerMillion:output * 1e6};
 }
+function openRouterChatFailure(status){
+  const messages={401:"OpenRouter API key rejected. Reconnect a valid key.",402:"OpenRouter reports insufficient credits or account payment restrictions. Check account credits.",403:"OpenRouter denied access. Check model permissions, budget and account policy.",404:"OpenRouter model or route unavailable. Refresh detected models.",429:"OpenRouter rate limit reached. Check daily free requests and retry later; this alone does not prove the daily quota is exhausted."};
+  return {status:Object.hasOwn(messages,status)?status:502,error:messages[status]||"OpenRouter could not complete the request. Check provider status or try another model."};
+}
 async function openRouterQuota(apiKey) {
   const response = await fetch("https://openrouter.ai/api/v1/key", {headers:{Authorization:`Bearer ${apiKey}`},signal:AbortSignal.timeout(10000),cache:"no-store",redirect:"error"});
   if (!response.ok) throw Object.assign(new Error("OpenRouter key validation failed"), {status:response.status});
@@ -155,7 +159,7 @@ app.post("/api/models", async (req,res) => {
         id:entry.id,label:entry.name || entry.id,
         supported:entry.architecture?.input_modalities?.includes("text") && entry.architecture?.output_modalities?.includes("text"),
         livePrice:openRouterPrice(entry.pricing),
-        free:typeof entry.id === "string" && entry.id.endsWith(":free"),
+        free:typeof entry.id === "string" && (entry.id.endsWith(":free")||entry.id==="openrouter/free"),
         requestPrice: parseProviderPrice(entry.pricing?.request),
         capabilities:{inputs:safeCatalogWords(entry.architecture?.input_modalities),outputs:safeCatalogWords(entry.architecture?.output_modalities),...(Array.isArray(entry.supported_parameters)?{nativeTools:entry.supported_parameters.includes("tools")}:{})},
       } : provider === "ollama-cloud" ? {
@@ -271,7 +275,7 @@ app.post("/api/chat", async (req,res) => {
         body={systemInstruction:{parts:[{text:system}]},contents:messages.slice(1).map(item=>({role:item.role==="assistant"?"model":"user",parts:[{text:item.content}]}))};
       }
       const upstream=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(body),signal,redirect:"error",cache:"no-store"});
-      if(!upstream.ok)return res.status(safeProviderStatus(upstream.status)).json({error:"The AI provider rejected streaming. Check selected model, key and quota."});
+      if(!upstream.ok){if(selectedProvider==="openrouter"){const failure=openRouterChatFailure(upstream.status);return res.status(failure.status).json({error:failure.error});}return res.status(safeProviderStatus(upstream.status)).json({error:"The AI provider rejected streaming. Check selected model, key and quota."});}
       res.set({"Content-Type":"application/x-ndjson; charset=utf-8","Cache-Control":"no-store, no-transform","X-Accel-Buffering":"no"});res.flushHeaders();
       const emit=event=>{signal.throwIfAborted();if(!res.destroyed)res.write(JSON.stringify(event)+"\n");};
       const result=await consumeProvider(upstream,selectedProvider,signal,text=>emit({kind:"delta",text}));
@@ -301,7 +305,7 @@ app.post("/api/chat", async (req,res) => {
           {role:"system",content:system},...history.slice(-12),{role:"user",content:message.trim()}
         ]}),signal,redirect:"error",cache:"no-store"
       });
-      if(!response.ok) return res.status(safeProviderStatus(response.status)).json({error:"OpenRouter rejected the request. Check model access, key credits, and quota."});
+      if(!response.ok){const failure=openRouterChatFailure(response.status);return res.status(failure.status).json({error:failure.error});}
       const result = await response.json();
       answer = result.choices?.[0]?.message?.content || "";
       inputTokens = result.usage?.prompt_tokens;

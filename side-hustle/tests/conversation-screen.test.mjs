@@ -31,7 +31,8 @@ test("assistant renders real Markdown headings, lists, tables, code and source d
   assert.match(html,/aria-label="Copy code"/);
   assert.match(html,/aria-label="Copy message"/);
   assert.match(html,/<details class="chat-sources"/);
-  assert.match(html,/qwen2.5:7b/);
+  assert.match(html,/aria-label="Model used for this reply: qwen2.5:7b"/);
+  assert.doesNotMatch(html,/class="chat-model-tag"/);
 });
 test("model responses do not execute embedded HTML or load remote images",()=>{
   const content='<script>alert(1)</script>\n\n![tracking](https://example.com/pixel.png)\n\n[unsafe](javascript:alert(1)) [safe](https://example.com/)';

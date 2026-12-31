@@ -30,11 +30,12 @@ export function ProviderModeCards({local,busy,onLocal,onCloud}:{local:boolean;bu
   </div>;
 }
 
-type ModelChoice={id:string;label:string};
-import {displayModelName} from "./providers";
+type ModelChoice=Pick<ModelOption,"id"|"label">&Partial<Pick<ModelOption,"price"|"requestPrice"|"billing">>;
+import {displayModelName,modelBilling,type ModelOption} from "./providers";
+export function modelListBilling(item:ModelChoice){const state=modelBilling({...item,price:item.price??null});return {state,label:state==="free"?"Free":state==="paid"?"Paid":state==="local"?"Local":state==="cloud"?"Account limits":state==="zero"?"Zero rate":"Unknown"};}
 export function matchingModels(models:readonly ModelChoice[],query:string,selected:string){
   const term=query.trim().toLowerCase();
-  const matches=models.filter(item=>!term||item.label.toLowerCase().includes(term)||item.id.toLowerCase().includes(term));
+  const matches=models.filter(item=>!term||item.label.toLowerCase().includes(term)||item.id.toLowerCase().includes(term)||modelListBilling(item).label.toLowerCase().includes(term));
   const current=models.find(item=>item.id===selected);
   return {matches,options:current&&!matches.some(item=>item.id===selected)?[current,...matches]:matches};
 }
@@ -62,7 +63,7 @@ export function SettingsModelPicker({models,model,busy,onChange,onRefresh}:{mode
   return <section className="detected-models" aria-label="Detected models"><div className="detected-models-heading"><strong>Detected models <small>{models.length}</small></strong>{onRefresh&&<button type="button" className="model-refresh" aria-label="Refresh models" title="Refresh models" disabled={busy} onClick={onRefresh}><RefreshCw size={15} className={busy?"term-spin":undefined}/> Refresh</button>}</div>
     <div className="model-combobox" onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))close();}}>
       <div className="model-combobox-field"><Search size={16} aria-hidden="true"/><input ref={input} role="combobox" aria-label="Choose or search model" aria-autocomplete="list" aria-expanded={open} aria-controls={id} aria-activedescendant={open&&matches.length?`${id}-${index}`:undefined} autoComplete="off" disabled={busy} value={open?query:selected?displayModelName(selected.label):""} placeholder={open?"Search models…":"Choose a model"} onFocus={show} onClick={show} onChange={event=>{setOpen(true);setQuery(event.target.value);setActive(0);}} onKeyDown={navigate}/><button type="button" aria-label={open?"Close model list":"Open model list"} tabIndex={-1} disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>{if(open)close();else{show();input.current?.focus();}}}><ChevronDown size={17}/></button></div>
-      {open&&<div className="model-combobox-list" id={id} ref={list} role="listbox" aria-label="Available models">{matches.map((item,i)=><div key={item.id} id={`${id}-${i}`} role="option" aria-selected={item.id===model} className={i===index?"active":undefined} title={item.id} onMouseEnter={()=>setActive(i)} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}><span>{displayModelName(item.label)}</span>{item.id===model&&<Check size={15}/>}</div>)}{!matches.length&&<p role="status">No matching models.</p>}</div>}
+      {open&&<div className="model-combobox-list" id={id} ref={list} role="listbox" aria-label="Available models">{matches.map((item,i)=><div key={item.id} id={`${id}-${i}`} role="option" aria-selected={item.id===model} className={i===index?"active":undefined} title={item.id} onMouseEnter={()=>setActive(i)} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}><span>{displayModelName(item.label)}</span><span className="model-list-meta"><small className={"model-cost-chip "+modelListBilling(item).state}>{modelListBilling(item).label}</small>{item.id===model&&<Check size={15}/>}</span></div>)}{!matches.length&&<p role="status">No matching models.</p>}</div>}
     </div>
   </section>;
 }

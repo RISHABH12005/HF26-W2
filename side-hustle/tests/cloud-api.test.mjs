@@ -28,6 +28,7 @@ globalThis.fetch = async (url, opts) => {
   }
   if (url.endsWith("/key")) return Response.json({data:{limit:10,limit_remaining:8,limit_reset:"monthly",is_free_tier:false,free_model_daily_requests:{used:6,limit:50,remaining:44}}});
   if (url.endsWith("/models")) return Response.json({data:[
+    {id:"openrouter/free",name:"Free Models Router",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0"}},
     {id:"test/free:free",name:"Free Model",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0"}},
     {id:"test/paid",name:"Paid Model",architecture:{input_modalities:["text","image"],output_modalities:["text"]},supported_parameters:["tools"],pricing:{prompt:"0.000002",completion:"0.000004"}},
     {id:"test/zero",name:"Zero token rate",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0"}},
@@ -51,7 +52,8 @@ test("OpenRouter loads live pricing, free models and key-specific quota",async (
   assert.equal(r.status,200);
   assert.equal(r.headers.get("cache-control"),"no-store");
   const result=await r.json();
-  assert.equal(result.models.length,4);
+  assert.equal(result.models.length,5);
+  assert.equal(result.models.find(m=>m.id==="openrouter/free").billing,"free");
   assert.deepEqual(result.models[0],{id:"test/free:free",label:"Free Model",price:{inputPerMillion:0,outputPerMillion:0},billing:"free",capabilities:{inputs:["text"],outputs:["text"]}});
   assert.equal(result.models.find(m=>m.id==="test/paid").price.outputPerMillion,4);
   assert.deepEqual(result.models.find(m=>m.id==="test/paid").capabilities,{inputs:["text","image"],outputs:["text"],nativeTools:true});
@@ -130,3 +132,16 @@ test("Ollama chat failures preserve actionable upstream HTTP status and do not l
 });
 test.after(()=>{globalThis.fetch=originalFetch;server.close();});
 
+
+test("OpenRouter streaming and nonstreaming preserve distinct credit, access and rate-limit errors",async()=>{
+ const before=globalThis.fetch;
+ try{
+ for(const [status,pattern] of [[402,/credits/],[403,/denied access/],[429,/rate limit/]]){
+   globalThis.fetch=async(url,opts)=>String(url).endsWith("/chat/completions")?Response.json({error:{message:"private upstream body"}},{status}):before(url,opts);
+   for(const stream of [false,true]){
+    const r=await post("/api/chat",{provider:"openrouter",model:"test/free:free",message:"hello",stream});
+    const data=await r.json();assert.equal(r.status,status);assert.match(data.error,pattern);assert.doesNotMatch(data.error,/private upstream body/);
+   }
+ }
+ }finally{globalThis.fetch=before;}
+});

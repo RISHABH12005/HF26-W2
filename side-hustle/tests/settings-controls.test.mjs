@@ -4,14 +4,15 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { transformSync } from "esbuild";
 import { createElement } from "react";
+import {modelBilling} from "../src/ui/providers.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const require=createRequire(import.meta.url);
 const source=readFileSync(new URL("../src/ui/SettingsControls.tsx",import.meta.url),"utf8");
 const {code}=transformSync(source,{loader:"tsx",jsx:"automatic",format:"cjs"});
 const mod={exports:{}};
-new Function("require","module","exports",code)(name=>name==="./providers"?{displayModelName:label=>label.replace(/\s*\(free\)\s*$/i, "").trim()||label}:require(name),mod,mod.exports);
-const {SettingsHeader,SettingsTabs,ProviderModeCards,SettingsModelPicker,matchingModels}=mod.exports;
+new Function("require","module","exports",code)(name=>name==="./providers"?{modelBilling,displayModelName:label=>label.replace(/\s*\(free\)\s*$/i, "").trim()||label}:require(name),mod,mod.exports);
+const {SettingsHeader,SettingsTabs,ProviderModeCards,SettingsModelPicker,matchingModels,modelListBilling}=mod.exports;
 function all(node){
   if(Array.isArray(node))return node.flatMap(all);
   if(!node||typeof node!=="object"||!node.props)return [];
@@ -127,4 +128,10 @@ test("saved API card exposes only explicit replacement and deletion, not credent
  const buttons=all(card).filter(x=>x.type==="button");assert.equal(buttons.length,2);buttons.forEach(x=>x.props.onClick());assert.deepEqual(calls,["replace","delete"]);
  const html=renderToStaticMarkup(card);assert.match(html,/Example provider/);assert.match(html,/Connected · encrypted/);assert.doesNotMatch(html,/password|Restore|Remember API/);
  assert.ok(all(mod.exports.SavedConnectionCard({label:"Test",model:"m",busy:true,connected:false,onReplace(){},onDelete(){}})).filter(x=>x.type==="button").every(x=>x.props.disabled));
+});
+
+test("model chooser distinguishes reported free, paid, local and unknown pricing",()=>{
+ const models=[{id:"free",label:"Free model",billing:"free"},{id:"charge",label:"Premium",price:{inputPerMillion:1,outputPerMillion:2}},{id:"zero",label:"Zero",price:{inputPerMillion:0,outputPerMillion:0}},{id:"local",label:"Installed",billing:"local"},{id:"unknown",label:"Unreported"}];
+ assert.deepEqual(models.map(m=>modelListBilling(m).label),["Free","Paid","Zero rate","Local","Unknown"]);
+ assert.deepEqual(matchingModels(models,"paid","").matches.map(m=>m.id),["charge"]);
 });

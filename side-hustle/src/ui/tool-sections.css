@@ -118,3 +118,8 @@
 
 /* The two small choice menus must not be clipped by the composer border. */
 .terminal-app .welcome-composer:has(.composer-action-popover){overflow:visible;z-index:5}
+
+.voice-session-status{display:grid;flex:1;min-width:120px;gap:3px}
+.voice-session-status small{color:#b7bac4;overflow-wrap:anywhere}
+.attachment-issue{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:6px 12px;padding:7px 9px;border:1px solid #694c3f;border-radius:7px;color:#edc1a8;font-size:12px;overflow-wrap:anywhere}
+.attachment-issue button{border:0;background:none;color:inherit;cursor:pointer;flex:none}

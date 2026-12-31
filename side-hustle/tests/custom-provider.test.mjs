@@ -110,3 +110,11 @@ test("documented provider presets bind only explicit names to exact destinations
  }
  assert.equal(detectKeyDestination("gsk_unknown"),null);
 });
+
+import {isLocalEndpoint,localBackendDestination} from "../src/ui/custom-provider.ts";
+test("generic local device runtimes default to loopback only",()=>{
+ assert.equal(localBackendDestination("lmstudio").base,"http://localhost:1234/v1");
+ assert.equal(localBackendDestination("compatible").base,"http://localhost:8000/v1");
+ for(const base of ["http://localhost:1234/v1","http://127.0.0.1:8000/v1","http://[::1]:1234/v1"])assert.equal(isLocalEndpoint(base),true);
+ for(const base of ["https://example.com/v1","https://localhost.example.com/v1","http://user@localhost:1234/v1"])assert.equal(isLocalEndpoint(base),false);
+});

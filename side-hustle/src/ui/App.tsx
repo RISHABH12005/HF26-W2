@@ -3,7 +3,7 @@ import { matchesApi, type SavedApi } from "./saved-api";
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download, CircleHelp } from "lucide-react";
 
-import { cleanProviderLabel, compatibleEndpoint, customModels, customChat, providerUsageScope, detectKeyDestination, destinationFromInput, configuredDestination, canConnectApi, isApiUrl,isKnownProviderInput, type ApiDestination } from "./custom-provider";
+import { cleanProviderLabel, compatibleEndpoint, isLocalEndpoint, localBackendDestination, customModels, customChat, providerUsageScope, detectKeyDestination, destinationFromInput, configuredDestination, canConnectApi, isApiUrl,isKnownProviderInput, type ApiDestination } from "./custom-provider";
 import { type ProviderName, type ModelOption, type UsageLedger, type KeyQuota, providerNames, emptyUsage, formatUsd, readUsage, recordUsage, providerUsage, getModelBillingLabel, modelCapabilitiesLabel, billingLabel, modelBilling, displayModelName, localUrl, percentage, lastUsage, contextUsage, readLastUsages, type LastUsage } from "./providers";
 import { DEFAULT_OLLAMA_URL, discoverOllama, ollamaFetch, parseOllamaModels, ollamaRuntimeContext, deviceRequest, unloadOllama } from "./ollama";
 import { readAttachmentBatch, folderAttachment } from "./attachments";
@@ -212,6 +212,7 @@ export default function App() {
   const [lastUsages, setLastUsages] = useState<Record<string, LastUsage>>({});
   const [usage, setUsage] = useState<UsageLedger>(emptyUsage);
   const [quota, setQuota] = useState<KeyQuota | null>(null);
+  const [quotaStale,setQuotaStale]=useState(false);
   const [usageHydrated, setUsageHydrated] = useState(false);
   const [model, setModel] = useState("");
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -300,17 +301,18 @@ export default function App() {
   snapshotRef.current = snapshot();
   const [vision,setVision]=useState("");
   const [reading,setReading]=useState(false);
+  const [attachmentIssue,setAttachmentIssue]=useState("");
   const pending=useRef<AbortController|null>(null);
   useEffect(()=>{
-    setReading(false);
+    setReading(false);setAttachmentIssue("");
     return ()=>{pending.current?.abort();pending.current=null;};
   },[historyId,store,storageReady]);
   async function attach(files:File[],archive=false){
     if(!requireStorage()||!files.length)return;
     if(sending||pending.current)return notify("Wait for the current request.");
-    if(files.length+sources.filter(source=>source.kind==="file").length>6)return notify("Attach up to six files/folders per chat.");
+    if(files.length+sources.filter(source=>source.kind==="file").length>6){setAttachmentIssue("Attach up to six files/folders per chat.");return;}
     const job=new AbortController();
-    pending.current=job;setReading(true);
+    pending.current=job;setReading(true);setAttachmentIssue("");
     try{
       const {attached,failures}=await readAttachmentBatch(files,bridgeToken,vision,job.signal);
       if(archive&&store){
@@ -322,9 +324,10 @@ export default function App() {
       }
       job.signal.throwIfAborted();
       if(attached.length)setSources(current=>[...current,...attached.map(item=>item.source).slice(0,Math.max(0,6-current.filter(source=>source.kind==="file").length))]);
+      if(failures.length)setAttachmentIssue(failures.join(" · ").slice(0,1200));
       notify([attached.length?("Attached "+attached.length+" file"+(attached.length===1?"":"s")+"."):"",...failures].filter(Boolean).join(" ").slice(0,600));
     }catch(e){
-      if(!job.signal.aborted)notify(e instanceof Error?e.message:"Attachment failed.");
+      if(!job.signal.aborted)setAttachmentIssue(e instanceof Error?e.message:"Attachment failed.");
     }finally{
       if(pending.current===job){pending.current=null;setReading(false);}
     }
@@ -332,13 +335,13 @@ export default function App() {
   async function attachFolder(entries:ImportEntry[]){
     if(!requireStorage()||!entries.length)return;
     if(sending||pending.current)return notify("Wait for the current request.");
-    if(sources.filter(source=>source.kind==="file").length>=6)return notify("Attach up to six files/folders per chat.");
-    const job=new AbortController();pending.current=job;setReading(true);
+    if(sources.filter(source=>source.kind==="file").length>=6){setAttachmentIssue("Attach up to six files/folders per chat.");return;}
+    const job=new AbortController();pending.current=job;setReading(true);setAttachmentIssue("");
     try{
       const source=await folderAttachment(entries,bridgeToken,vision,job.signal);
       job.signal.throwIfAborted();setSources(current=>current.filter(source=>source.kind==="file").length<6?[...current,source]:current);
       notify("Folder attached with bounded excerpts. Review the source in /tools.");
-    }catch(e){if(!job.signal.aborted)notify(e instanceof Error?e.message:"Folder attachment failed.");}
+    }catch(e){if(!job.signal.aborted)setAttachmentIssue(e instanceof Error?e.message:"Folder attachment failed.");}
     finally{if(pending.current===job){pending.current=null;setReading(false);}}
   }
   const [speechConsent,setSpeechConsent]=useState<VoiceIntent|null>(null);
@@ -350,9 +353,9 @@ export default function App() {
 
   useEffect(()=>{if(!storageReady||palette)setSpeechConsent(null);},[storageReady,palette]);
   const controls:AttachmentControls={
-    ready:requireStorage, files:attach,folder:attachFolder,reading,busy:reading||sending||connecting||stopping,error:notify
+    ready:requireStorage, files:attach,folder:attachFolder,reading,busy:reading||sending||connecting||stopping,error:setAttachmentIssue
   };
-  const voice=useVoiceConversation({enabled:storageReady&&!palette&&!reading&&provider&&!!model,model,lang:voiceLang,online:onlineSpeech,
+  const voice=useVoiceConversation({enabled:storageReady&&provider&&!!model,suspended:!!palette||reading,model,lang:voiceLang,online:onlineSpeech,
     ask:text=>send(text,true),abort:()=>{if(generation.current.running)handleGenerationEscape();},notify,bridgeToken,cloudSpeech,consent:()=>setSpeechConsent("conversation")});
   const dictation=useDictation(storageReady&&!palette&&!sending&&!reading&&!connecting&&voice.phase==="idle",voiceLang,onlineSpeech,()=>input,changeInput,notify,()=>setSpeechConsent("dictate"),bridgeToken,cloudSpeech);
   function microphone(){
@@ -374,7 +377,7 @@ export default function App() {
   const composerTools={listening:dictation.listening,button:<><AttachmentButtons controls={controls}/><VoiceConversationButton voice={voice} listening={dictation.listening} disabled={reading||sending||connecting||stopping} start={startVoice} dictate={microphone}/></>,
     events:attachmentEvents(controls),active:reading?"Reading…":sources.length?sources.length+" attached":"",
     details:<><AttachmentChips sources={sources} remove={id=>setSources(current=>current.filter(s=>s.id!==id))} disabled={controls.busy}/>
-      <VoiceSessionBar voice={voice}/>{voice.playbackIssue&&!speechConsent&&<PlaybackChoice issue={voice.playbackIssue} onStart={(language,remote)=>voice.start(onlineSpeech,voiceLang,remote,language)} onDictate={()=>{voice.dismissPlayback();microphone();}} onClose={voice.dismissPlayback}/>} {speechConsent&&<SpeechConsent intent={speechConsent} lang={voiceLang} online={onlineSpeech} onLang={language=>setVoiceLang(language as "auto"|"cloud-auto"|"hi-IN"|"en-IN"|"en-US")} onClose={()=>{setSpeechConsent(null);voice.dismissPlayback();}} onStart={(allow,language)=>{
+      <VoiceSessionBar voice={voice}/>{attachmentIssue&&<div className="attachment-issue" role="alert"><span>{attachmentIssue}</span><button type="button" aria-label="Dismiss attachment error" onClick={()=>setAttachmentIssue("")}><X size={14}/></button></div>}{voice.playbackIssue&&!speechConsent&&<PlaybackChoice issue={voice.playbackIssue} onStart={(language,remote)=>voice.start(onlineSpeech,voiceLang,remote,language)} onDictate={()=>{voice.dismissPlayback();microphone();}} onClose={voice.dismissPlayback}/>} {speechConsent&&<SpeechConsent intent={speechConsent} lang={voiceLang} online={onlineSpeech} onLang={language=>setVoiceLang(language as "auto"|"cloud-auto"|"hi-IN"|"en-IN"|"en-US")} onClose={()=>{setSpeechConsent(null);voice.dismissPlayback();}} onStart={(allow,language)=>{
       const mode=speechConsent;setSpeechConsent(null);setOnlineSpeech(allow);setVoiceLang(language as "auto"|"cloud-auto"|"hi-IN"|"en-IN"|"en-US");
       if(mode==="conversation")voice.resumeConsent(allow,language);else {inputRef.current?.focus();dictation.start(allow,language);}
     }}/>}</>};
@@ -389,7 +392,9 @@ export default function App() {
     setExpandedFolders(new Set());setHistoryQuery("");setDeleteHistoryId("");setFileError("");setGenerationStatus("");
     setOnlineSpeech(data.settings.onlineSpeech===true);setStreaming(data.settings.streaming!==false);setVoiceLang(data.settings.voiceLang||"auto");setVision("");setSavedApi(data.savedApi);
     setReplacingApi(false);
-    const restored=data.settings.provider!=="ollama"?data.savedApi:undefined;
+    const configured=configuredDestination(data.settings.provider,data.settings.providerLabel||"",data.settings.compatibleUrl);
+    const localCompatible=data.settings.provider==="compatible"&&isLocalEndpoint(data.settings.compatibleUrl);
+    const restored=data.settings.provider!=="ollama"&&(!localCompatible||matchesApi(data.savedApi,configured))?data.savedApi:undefined;
     autoRestoreApi.current=!!restored;
     resetConnection(); setProviderApiKey(restored?.secret || ""); setDestinationDraft(""); setDestinationInferred(false); setBridgeToken("");
     setProviderKind(restored?.kind||data.settings.provider);setApiProviderName(restored?.label||(data.settings.provider==="ollama"?"":data.settings.providerLabel||providerNames[data.settings.provider])); setOllamaUrl(data.settings.ollamaUrl); setCompatibleUrl(restored?.base||data.settings.compatibleUrl);
@@ -639,7 +644,7 @@ export default function App() {
     setProvider(false);
     setModels([]);
     setModel("");
-    setQuota(null);
+    setQuota(null);setQuotaStale(false);
     setConnectionError("");
   }
   function restoreApi(saved: SavedApi) {
@@ -659,6 +664,19 @@ export default function App() {
     setApiProviderName(value==="ollama"||value==="compatible"?"":providerNames[value]);
     if(value==="compatible")setCompatibleUrl("");
     setProviderApiKey("");setDestinationDraft("");setDestinationInferred(false);setPreferredModel("");
+  }
+  function selectLocalBackend(backend:"ollama"|"lmstudio"|"compatible"){
+    if(storageBusy||sending||connecting)return;
+    resetConnection();autoRestoreApi.current=false;setReplacingApi(false);setProviderApiKey("");setPreferredModel("");
+    if(backend==="ollama"){setProviderKind("ollama");setApiProviderName("");setDestinationDraft("");setDestinationInferred(false);return;}
+    const destination=localBackendDestination(backend);
+    selectApiDestination(destination,false);
+    if(matchesApi(savedApi,destination)){setProviderApiKey(savedApi!.secret);setPreferredModel(savedApi!.model);}
+  }
+  function selectCloudMode(){
+    if(sending||connecting||storageBusy)return;
+    if(savedApi&&!isLocalEndpoint(savedApi.base)){restoreApi(savedApi);return;}
+    clearApiDestination();setReplacingApi(!!savedApi);
   }
   function selectApiDestination(destination:ApiDestination,inferred:boolean){
     setProviderKind(destination.kind);setApiProviderName(destination.label);
@@ -715,6 +733,7 @@ export default function App() {
     if(!storageReady)return;
     if (connecting || sending) return;
     if(providerKind!=="ollama"&&!canConnectApi(apiDestination,providerApiKey))return;
+    if(local&&!nativeLocal&&!isLocalEndpoint(compatibleUrl)){setConnectionError("Use a loopback address for local device connections.");return;}
     setConnecting(true);
     setConnectionError("");
     try {
@@ -757,13 +776,13 @@ export default function App() {
         keyQuota = data.quota || null;
       }
       if (!foundModels.length) throw new Error("No compatible models were returned.");
-      if(store?.encrypted && apiDestination && providerKind!=="ollama"){
+      if(store?.encrypted && apiDestination && providerKind!=="ollama"&&(!isLocalEndpoint(apiDestination.base)||!savedApi||matchesApi(savedApi,apiDestination)||replacingApi)){
         setSavedApi({...apiDestination,secret:providerApiKey.trim(),model:foundModels.some(m=>m.id===preferredModel)?preferredModel:foundModels[0].id});
         setReplacingApi(false);
       }
       setModels(foundModels);
       setModel(current => foundModels.some(item => item.id === (current || preferredModel)) ? (current || preferredModel) : foundModels[0].id);
-      setQuota(keyQuota);
+      setQuota(keyQuota);setQuotaStale(false);
       setProvider(true);
       notify(`${providerDisplayName} connected — choose your model`);
     } catch (error) {
@@ -1205,11 +1224,12 @@ export default function App() {
       const isLocalModel = providerKind === "ollama" && models.find(item => item.id === model)?.billing === "local";
       const context = isLocalModel ? transport === "direct" ? await ollamaRuntimeContext(ollamaUrl, model) : data.context_length : null;
       setLastUsages(current => ({...current,[usageScope + ":" + model]:lastUsage(inputTokens, outputTokens, context)}));
-      if (providerKind === "openrouter") setQuota(data.quota || null);
+      if (providerKind === "openrouter"){if(data.quota){setQuota(data.quota);setQuotaStale(false);}else setQuotaStale(true);}
       return typeof answer==="string" ? answer.trim() : undefined;
 
     } catch (err) {
       if(signal.aborted)return;
+      if(providerKind==="openrouter")setQuotaStale(true);
       const localNetworkError = providerKind === "ollama" && transport === "direct" && err instanceof TypeError;
       if (localNetworkError) {
         resetConnection();
@@ -1228,7 +1248,9 @@ export default function App() {
   const usageScope=providerUsageScope(providerKind,apiProviderName,compatibleUrl);
   const totals = providerUsage(usage, usageScope);
   const selectedTotals = model ? providerUsage(usage, usageScope, model) : null;
-  const local = providerKind === "ollama";
+  const local = providerKind === "ollama" || (providerKind==="compatible" && (isLocalEndpoint(compatibleUrl)||apiProviderName==="LM Studio"||apiProviderName==="Local API"));
+  const nativeLocal=providerKind==="ollama";
+  const localBackend=nativeLocal?"ollama":apiProviderName==="LM Studio"?"lmstudio":"compatible";
   const apiDestination=configuredDestination(providerKind,apiProviderName,compatibleUrl);
   const suggestedDestination=detectKeyDestination(providerApiKey);
   const keyMismatch=Boolean(apiDestination&&suggestedDestination&&apiDestination.base!==suggestedDestination.base);
@@ -1271,16 +1293,15 @@ export default function App() {
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
         {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} setupName={setupFolder?.name} missingName={missingFolder?.name} onCreateMissing={()=>void createNewMissingWorkspace()} migrating={encryptionSetup.current?.existing===true} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>
           <div className="connection-heading"><div><h2>Connect your AI</h2></div><div className="connection-state-actions"><span className={"provider-status" + (provider ? " online" : "")}>{connecting ? "◌ Connecting" : provider ? "● Connected" : "○ Offline"}</span>{provider&&<button type="button" className="inline-disconnect" disabled={sending||connecting} onClick={()=>{autoRestoreApi.current=false;resetConnection();notify("Disconnected");}}>Disconnect</button>}</div></div>
-          <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>changeProvider("ollama")} onCloud={()=>{if(local)changeProvider("compatible");}}/>
+          <ProviderModeCards local={local} busy={sending||connecting} onLocal={()=>{if(!local)selectLocalBackend("ollama");}} onCloud={()=>{if(local)selectCloudMode();}}/>
           {local ? <>
-            <div className="device-address"><div><strong>Ollama</strong><small>{localDevice ? "Local desktop mode · no browser CORS" : "Runs on this device · no API key required"}</small></div><code>{ollamaUrl}</code></div>
-            <details className="provider-help connection-advanced" open={Boolean(connectionError) || undefined}><summary>Advanced connection</summary>
-              <label>Local Ollama address<input disabled={connecting || sending} value={ollamaUrl} onChange={event => { resetConnection(); setOllamaUrl(event.target.value); }} placeholder={DEFAULT_OLLAMA_URL} /></label>
-              <label>Companion session token (optional)<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={event => { resetConnection(); setBridgeToken(event.target.value); }} placeholder="From the local companion terminal" /></label>
-              <p>When a token is provided, the app uses the companion instead of browser-to-Ollama CORS. Local desktop mode uses its same-origin connection first.</p>
-              <code>{`python companion/bridge.py --origin "${window.location.origin}"`}</code>
-              <button type="button" onClick={() => {if(requireStorage()){setToast("");setPalette("tools");}}}>Open companion setup</button>
-            </details>
+            <section className="local-connection-fields" aria-label="Local device connection">
+              <label>Local runtime<select aria-label="Local runtime" disabled={connecting||sending} value={localBackend} onChange={e=>selectLocalBackend(e.target.value as "ollama"|"lmstudio"|"compatible")}><option value="ollama">Ollama</option><option value="lmstudio">LM Studio</option><option value="compatible">OpenAI-compatible local server</option></select></label>
+              <label>{nativeLocal?"Ollama server address":"Local API base URL"}<input disabled={connecting||sending} value={nativeLocal?ollamaUrl:compatibleUrl} onChange={e=>{resetConnection();if(nativeLocal)setOllamaUrl(e.target.value);else setCompatibleUrl(e.target.value);}} placeholder={nativeLocal?DEFAULT_OLLAMA_URL:"http://localhost:1234/v1"}/></label>
+              {!nativeLocal&&<label>Local API key (if required)<input type="password" autoComplete="off" disabled={connecting||sending} value={providerApiKey} onChange={e=>{resetConnection();setProviderApiKey(e.target.value);}} placeholder="Optional for localhost"/></label>}
+              <details className="provider-help connection-advanced"><summary>Companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting||sending} value={bridgeToken} onChange={e=>{resetConnection();setBridgeToken(e.target.value);}} placeholder="From your local companion"/></label><p>Use the companion if your local server blocks browser requests. It is also used for optional offline speech, website reading and OCR.</p><button type="button" onClick={()=>{setPalette("tools");}}>Open companion setup</button></details>
+              <small className="term-settings-note">Start your local runtime first. The website cannot start desktop applications or shell commands.</small>
+            </section>
           </> : <>
             {store?.encrypted&&savedApi&&!replacingApi ? <SavedConnectionCard label={savedApi.label} model={savedApi.model} busy={connecting||sending||storageBusy} connected={provider} onReplace={replaceSavedApi} onDelete={()=>void deleteSavedApi()}/> : <>
             <label>API key or base URL<input disabled={connecting||sending||storageBusy} type="password" autoComplete="off" spellCheck={false} value={providerApiKey} onChange={event=>editApiInput(event.target.value)} onPaste={event=>{const value=event.clipboardData.getData("text").trim();if(isApiUrl(value)||isKnownProviderInput(value)){event.preventDefault();applyApiUrl(value);}}} onBlur={()=>{if(isApiUrl(providerApiKey)||isKnownProviderInput(providerApiKey))applyApiUrl(providerApiKey);}} onKeyDown={event=>{if(event.key==="Enter"&&(isApiUrl(providerApiKey)||isKnownProviderInput(providerApiKey))){event.preventDefault();applyApiUrl(providerApiKey);}}} placeholder={apiDestination?"Paste key to connect, or a new URL":"Paste API key or https://…"} /></label>
@@ -1293,21 +1314,16 @@ export default function App() {
             {providerKind==="ollama-cloud"&&<p className="term-settings-note">Ollama Cloud uses a secure request through this website to Ollama. No local app or companion required.</p>}
             {providerKind==="compatible"&&apiDestination&&<details className="provider-help"><summary>Local companion (optional)</summary><label>Companion session token<input type="password" autoComplete="off" disabled={connecting || sending} value={bridgeToken} onChange={e => {resetConnection();setBridgeToken(e.target.value);}} placeholder="From the local companion"/></label><p>Use the companion if your provider blocks browser requests (CORS).</p><button type="button" onClick={() => {if(requireStorage()){setToast("");setPalette("tools");}}}>Local companion setup</button></details>}
           </>}
-          {!provider&&<div className="term-settings-actions"><button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!local && !canConnectApi(apiDestination,providerApiKey))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : local ? "Connect to local models" : "Connect API"}</button></div>}
+          {!provider&&<div className="term-settings-actions"><button type="button" className="term-settings-connect primary-connect" disabled={storageBusy || connecting || sending || (!nativeLocal && !canConnectApi(apiDestination,providerApiKey)) || (local&&!nativeLocal&&!isLocalEndpoint(compatibleUrl))} onClick={() => void connectProvider()}>{connecting&&<LoaderCircle size={15} className="term-spin" aria-hidden="true"/>}{connecting ? "Connecting…" : local ? "Connect to local models" : "Connect API"}</button></div>}
           {connectionError && <div className="connection-issue" role="alert"><strong>Couldn't connect</strong><p>{connectionError}</p></div>}
-          {local && !provider && <details className="provider-help" open={Boolean(connectionError) || undefined}><summary>Can't connect? Set up your device</summary>
-            <p>1. Open Ollama on your computer. Run <code>ollama list</code> to check installed models.</p>
-            <p>2. <a className="provider-local-link" href={(() => {try{return localUrl(ollamaUrl)+"/api/tags";}catch{return DEFAULT_OLLAMA_URL+"/api/tags";}})()} target="_blank" rel="noopener noreferrer">Check the local model list ↗</a> and allow Local network access in browser permissions.</p>
-            <p>3. If the hosted site is blocked, use the companion or run the website locally. Windows setup is included in the repository:</p>
-            <code>powershell -ExecutionPolicy RemoteSigned -File start-local.ps1</code>
-            <a className="provider-local-link" href="https://github.com/RISHABH12005/HF26-W2#connect-your-local-device" target="_blank" rel="noopener noreferrer">View local setup instructions ↗</a>
-            <p>For direct browser access, quit Ollama from the system tray before running:</p>
-            <code>{`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`}</code>
-            <button type="button" className="provider-copy" onClick={() => void navigator.clipboard.writeText(`$env:OLLAMA_ORIGINS = "${window.location.origin}"; ollama serve`).then(() => notify("Copied setup command"), () => notify("Copy the command manually"))}>Copy direct connection command</button>
+          {local && !provider && <details className="provider-help" open={Boolean(connectionError)||undefined}><summary>Local device setup</summary>
+            <p>{nativeLocal?"Start Ollama and install a model. Allow the browser's local network access. If the origin is blocked, set OLLAMA_ORIGINS for this website and restart Ollama.":"Start LM Studio's local server or your compatible runtime with a loaded model. It must support /models and /chat/completions. Enable CORS for this website if needed."}</p>
+            {nativeLocal&&<><details><summary>Windows</summary><code>{'$env:OLLAMA_ORIGINS = "'+window.location.origin+'"; ollama serve'}</code></details><details><summary>macOS</summary><code>{'launchctl setenv OLLAMA_ORIGINS "'+window.location.origin+'"'}</code><p>Quit and reopen Ollama after setting the variable.</p></details><details><summary>Linux</summary><code>{'OLLAMA_ORIGINS="'+window.location.origin+'" ollama serve'}</code><p>For systemd installations, configure the service environment instead.</p></details></>}
+            <a className="provider-local-link" href="https://github.com/RISHABH12005/HF26-W2#run-locally" target="_blank" rel="noopener noreferrer">Run My AI locally ↗</a>
           </details>}
           {provider && selectedModel && <div className="provider-model-card">
             <SettingsModelPicker models={models} model={model} busy={sending||connecting} onChange={setModel} onRefresh={()=>void connectProvider()}/>
-            <div className="provider-model-info"><InfoTip label="Model pricing and limits" text={getModelBillingLabel(providerKind,selectedModel,quota)}><span className={"provider-billing " + modelBilling(selectedModel)}>{billingLabel(providerKind, selectedModel)}</span></InfoTip><InfoTip label="Model capabilities" text={modelCapabilitiesLabel(selectedModel)}/>{local && <small>{transport === "device" ? "Desktop connection" : transport === "companion" ? "Companion connection" : "Browser connection"}</small>}</div>
+            <small className="term-settings-note">Detected catalog · availability is confirmed only by a successful reply.</small>{providerKind==="openrouter"&&<div className="free-quota" role="status"><span>Free daily requests</span><strong>{quota?.freeDaily?quota.freeDaily.remaining+" / "+quota.freeDaily.limit+" remaining"+(quotaStale?" (last reported)":""):"Not reported"}</strong></div>}<div className="provider-model-info"><InfoTip label="Model pricing and limits" text={getModelBillingLabel(providerKind,selectedModel,quota)}><span className={"provider-billing " + modelBilling(selectedModel)}>{billingLabel(providerKind, selectedModel)}</span></InfoTip><InfoTip label="Model capabilities" text={modelCapabilitiesLabel(selectedModel)}/>{local && <small>{transport === "device" ? "Desktop connection" : transport === "companion" ? "Companion connection" : "Browser connection"}</small>}</div>
           </div>}
         </> : <>
           <div className="connection-heading"><h2>Usage this month <InfoTip label="About usage" text="Completed model responses recorded in this encrypted workspace for the selected provider, this month. Other apps and devices are not included."/></h2><span className="provider-status">{providerDisplayName}</span></div>
@@ -1318,10 +1334,10 @@ export default function App() {
           </section>
           {model&&<div className="usage-detail"><span title={model}>Current model · {selectedModel?.label||model}</span><strong>{selectedTokenCount.toLocaleString()} tokens</strong></div>}
           <section className="term-usage-meter usage-compact-meter"><div><span>API cost <InfoTip label="About API cost" text="Reported or estimated charges for completed requests. Unknown costs are not counted."/>{totals.unknownRequests>0&&totals.unknownRequests<totals.requests?" (known)":""}</span><strong>{localUsage?"No API fee":totals.requests>0&&totals.unknownRequests===totals.requests?"Unknown":formatUsd(totals.spend)}</strong></div>{totals.unknownRequests>0&&!localUsage&&<small>{totals.unknownRequests} requests had unknown costs.</small>}</section>
-          {localUsage || (local && !selectedModel) ? <div className="term-usage-meter"><div><span>Last chat context</span><strong>{contextPercent === null ? "Not reported" : contextPercent.toFixed(1) + "%"}</strong></div>
+          {localUsage || (nativeLocal && !selectedModel) ? <div className="term-usage-meter"><div><span>Last chat context</span><strong>{contextPercent === null ? "Not reported" : contextPercent.toFixed(1) + "%"}</strong></div>
             {contextPercent !== null&&<><div className="term-usage-track"><span style={{width:`${Math.min(100, contextPercent)}%`}} /></div><small>{(last!.input! + last!.output!).toLocaleString()} / {last!.context!.toLocaleString()} tokens</small></>}
             <small>Local models have no monthly token quota.</small>
-          </div> : <div className="term-usage-meter"><div><span>API spending limit <InfoTip label="About spending limit" text="Only a finite limit reported by the connected provider is shown; this is not a token quota."/></span><strong>{quotaPercent === null ? "Not reported" : quotaPercent.toFixed(1) + "% used"}</strong></div>
+          </div> : <div className="term-usage-meter"><div><span>API spending limit <InfoTip label="About spending limit" text="Only a finite limit reported by the connected provider is shown; this is not a token quota."/></span><strong>{quotaPercent === null ? "Not reported" : quotaPercent.toFixed(1) + "% used"+(quotaStale?" (last reported)":"")}</strong></div>
             {quotaPercent !== null&&<><div className="term-usage-track"><span style={{width:`${Math.min(100, quotaPercent)}%`}} /></div><small>{formatUsd(quota!.remaining!)} remaining of {formatUsd(quota!.limit!)} {quota?.reset ? " · " + quota.reset : ""}</small></>}
           </div>}
           <small className="term-settings-note">Usage recorded in this workspace only.</small>

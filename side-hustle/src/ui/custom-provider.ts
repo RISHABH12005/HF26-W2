@@ -22,6 +22,10 @@ export function compatibleEndpoint(value:string){
   const base=url.origin+url.pathname.replace(/\/+$/,"");
   return {base,loopback};
 }
+export function isLocalEndpoint(value:string){try{return compatibleEndpoint(value).loopback;}catch{return false;}}
+export function localBackendDestination(backend:"lmstudio"|"compatible"):ApiDestination {
+  return backend==="lmstudio"?{kind:"compatible",label:"LM Studio",base:"http://localhost:1234/v1"}:{kind:"compatible",label:"Local API",base:"http://localhost:8000/v1"};
+}
 type NativeApiProvider = Exclude<ProviderName,"ollama"|"compatible">;
 const nativeBases:Record<NativeApiProvider,string>={
   openai:"https://api.openai.com/v1",

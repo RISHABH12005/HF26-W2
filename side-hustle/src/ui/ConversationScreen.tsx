@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import {parseFlowchart} from "./flowchart";
 import {FlowchartView} from "./FlowchartView";
 import {CodeRun} from "./CodeRun";
+import {InfoTip} from "./SettingsControls";
 import type {CodeSegment} from "./highlight-code";
 import { isFailedMessage, type Message } from "./history";
 
@@ -75,7 +76,7 @@ export function MessageCard({message,onCopy}:{message:Message;onCopy:CopyAction}
   const assistant=message.role==="assistant";
   const failed=isFailedMessage(message);
   return <article className={"chat-message "+message.role} aria-label={failed?"Request failed":assistant?"My AI response":"Your message"}>
-    <div className="chat-message-heading"><span className="chat-avatar" aria-hidden="true">{assistant?<Sparkles size={15}/>:<UserRound size={15}/>}</span><strong>{failed?"Request failed":assistant?"My AI":"You"}</strong>{assistant&&message.model&&<span className="chat-model-tag" title={message.model}>{message.model}</span>}</div>
+    <div className="chat-message-heading"><span className="chat-avatar" aria-hidden="true">{assistant?<Sparkles size={15}/>:<UserRound size={15}/>}</span><strong>{failed?"Request failed":assistant?"My AI":"You"}</strong>{assistant&&message.model&&<InfoTip label={"Model used for this reply: "+message.model} text={message.model}/>}</div>
     <div className={"chat-content "+(assistant?"chat-markdown":"chat-user-text")}>
       {assistant?<CopyContext.Provider value={onCopy}><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{message.content}</ReactMarkdown></CopyContext.Provider>:message.content}
     </div>

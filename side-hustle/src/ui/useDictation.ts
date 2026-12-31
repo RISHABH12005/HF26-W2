@@ -21,6 +21,7 @@ export function useDictation(enabled:boolean, lang:string, online:boolean, read:
   function start(allowOnline=online, language=lang){
     if(active.current||!enabled)return;
     if(language==="cloud-auto"&&!cloudSpeech)return notify(speechError("cloud-auto-consent"));
+    if(language==="auto"&&!bridgeToken.trim())return consent();
     const EngineClass=language==="cloud-auto"?localRecognition("",cloudSpeech):language==="auto"?localRecognition(bridgeToken):engine();
     if(!EngineClass)return notify("This browser does not provide speech recognition. Focus the composer and use your device's voice typing (Windows: Win+H), or use a supported browser.");
     try{

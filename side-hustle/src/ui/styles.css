@@ -894,3 +894,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .settings .storage-layout .storage-card-head>div{min-width:0}
 @media(min-width:700px){.settings .storage-layout.has-security{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:540px){.settings .storage-layout .storage-card{padding:11px}.settings .storage-layout .storage-card-icon{width:34px;height:34px}}
+
+.local-connection-fields{display:grid;gap:10px;width:100%;min-width:0}
+.settings .local-connection-fields label{display:grid;gap:5px;min-width:0}
+.settings .local-connection-fields select{width:100%;max-width:100%;padding:9px 10px;border-radius:7px;background:#131419;color:inherit;border:1px solid #383943;font:inherit}
+.model-list-meta{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.model-cost-chip{font-size:11px;padding:3px 6px;border-radius:5px;background:#25262f;color:#b0b1ba;white-space:nowrap}
+.model-cost-chip.free,.model-cost-chip.local{background:#1b3027;color:#a6dfba}
+.model-cost-chip.paid{background:#38281f;color:#f3c0a4}
+.free-quota{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#b7bac5;font-size:12px}
+.free-quota strong{color:#d6e9df;font-weight:600}
+.chat-message-heading .info-tip{color:#a4a5af}

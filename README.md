@@ -1,12 +1,12 @@
 # My AI — Side Hustle
 
-My AI is a personal AI workspace for the [Hacktoberfest Open-Source AI Challenge, Week 2](https://dev.to/challenges/hacktoberfest-week2-2026-10-12). It supports local Ollama and user-provided AI provider connections.
+My AI is a personal AI workspace for the [Hacktoberfest Open-Source AI Challenge, Week 2](https://dev.to/challenges/hacktoberfest-week2-2026-10-12). It supports Ollama, LM Studio or other OpenAI-compatible local servers and user-provided AI provider connections.
 
 ## Get started
 
 1. Open [My AI](https://side-hustle-tau.vercel.app/), or run it locally with the commands below.
 2. Choose a dedicated local folder, then set a storage password.
-3. In Settings, connect Ollama or your own API provider and choose a model. The last successfully connected API is saved automatically inside your encrypted folder and reconnects once after unlock when API mode is active. Models can be searched and refreshed in Connection; pricing and rate-limit details are shown on hover or tap. OpenRouter free-model limits use its [documented key response and rate-limit policy](https://openrouter.ai/docs/api_reference/limits) when available. Replace keeps the previous connection until the new one succeeds; Delete removes the saved connection.
+3. In Settings, choose a local runtime or connect your own API provider and choose a model. The last successfully connected API is saved automatically inside your encrypted folder and reconnects once after unlock when API mode is active. Models can be searched and refreshed in Connection; each detected row labels reported free, paid, local or unknown pricing; the catalog cannot guarantee inference access. OpenRouter free-model limits use its [documented key response and rate-limit policy](https://openrouter.ai/docs/api_reference/limits) when available. Replace keeps the previous connection until the new one succeeds; Delete removes the saved connection.
 4. Write a message or paste a public link and Send. My AI selects the relevant public-source tool automatically. **+** provides Files and Folder. The mic provides Dictate and Voice chat.
 
 Use a browser with the directory-picker API, such as desktop Chrome, Edge or compatible Brave. A folder is required before chat; browsers without the API cannot save or open a workspace.
@@ -18,7 +18,7 @@ Use a browser with the directory-picker API, such as desktop Chrome, Edge or com
 - Connect the local companion once per unlocked session in **/tools** (Alt+6) for DuckDuckGo search, general HTTPS websites, scanned PDFs, image OCR and three sampled video frames. Captions can be attached separately. The companion does not accept private/loopback web targets or follow redirects.
 - Dictate or start Voice chat from the Mic menu. **Auto** detects language through the optional, offline multilingual Whisper companion, preserves the transcript language rather than translating to English, and selects the playback voice independently. Install `faster-whisper` in the companion's Python environment and obtain a multilingual CTranslate2 Whisper model from its official distribution. Set `MYAI_WHISPER_MODEL` to the downloaded model directory before starting the companion; model loading is local-only and no model is downloaded silently. Open Tools → Local companion and enter the session token, then Tools → Speech → Auto. The short recording remains on the device; speech stops on silence or at 30 seconds. The actual accuracy depends on the installed model, microphone and mixed-language utterance.
 - Fixed Hindi or English recognition remains available as a browser fallback in Tools → Speech; it is not automatic language detection. Browser support and installed local voices vary. Enable online recognition separately only if you consent to sending audio to the browser speech service. If Auto is not configured, use the fallback or OS voice typing (Windows: Win+H).
-- Voice chat starts conversational speech when a model, supported microphone recognition and installed local playback voice are available. Mute, unmute, interrupt or stop using the compact voice session controls. If a suitable device voice is absent, use an available language, or explicitly allow an available online voice (reply text may be sent to the browser voice service).
+- Voice chat starts conversational speech when a model, supported microphone recognition and installed local playback voice are available. Mute, unmute, interrupt or stop using the compact voice session controls. If capture is interrupted, the paused state explains why and offers Retry. If a suitable device voice is absent, use an available language, or explicitly allow an available online voice (reply text may be sent to the browser voice service).
 - Chat can render Markdown, syntax-highlighted code, downloadable snippets, scrollable tables and simple Mermaid flowcharts. Explicit Run on JavaScript snippets uses a separate sandboxed browser frame, a time-limited worker, and a network-blocking content security policy. Other languages can be downloaded and run in an appropriate isolated environment; they are not executed in the app. Unsupported diagrams remain copyable source. Current chat integrations do not generate images or videos and never automatically load model-supplied remote images.
 
 Search queries go to the selected search service. Model providers receive prompts and relevant excerpts you send. Chats, settings, extracted sources and the last successfully connected API key are stored inside password-encrypted JSON in your chosen folder. Original files and workspace files are not encrypted by that feature. Keep your password and any important files safe.
@@ -34,7 +34,7 @@ npm run build
 npm start
 ```
 
-Open `http://localhost:3000`. Install Ollama and a model if you want local inference. Follow the in-app companion instructions for optional web and OCR tools; install Python 3.11+ and Tesseract first. Do not expose the companion or Ollama to the public internet.
+Open `http://localhost:3000`. For local inference, start Ollama, LM Studio (with its local server enabled) or another OpenAI-compatible runtime on Windows, macOS or Linux. Choose the matching runtime and loopback URL in Connection. Hosted pages cannot launch local applications or shell commands; CORS and browser local-network permissions must allow the connection. Follow the in-app companion instructions for optional web and OCR tools; install Python 3.11+ and Tesseract first. Do not expose the companion or Ollama to the public internet.
 
 ## Developer checks
 

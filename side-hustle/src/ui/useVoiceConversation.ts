@@ -4,13 +4,14 @@ import {localRecognition} from "./local-speech";
 import {bridgeRequest} from "./tools";
 import {engine,recognitionNeedsConsent,speechError,speechText,playbackVoice,availablePlaybackLanguages,detectedPlaybackLanguage,type SpeechInput} from "./speech-input";
 
-export function useVoiceConversation(options:{enabled:boolean;model:string;lang:string;online:boolean;ask:(text:string)=>Promise<string|undefined>;abort:()=>void;notify:(text:string)=>void;consent:()=>void;bridgeToken?:string;cloudSpeech?:CloudSpeechConfig}){
+export function useVoiceConversation(options:{enabled:boolean;suspended?:boolean;model:string;lang:string;online:boolean;ask:(text:string)=>Promise<string|undefined>;abort:()=>void;notify:(text:string)=>void;consent:()=>void;bridgeToken?:string;cloudSpeech?:CloudSpeechConfig}){
   const current=useRef(options);current.current=options;
   const mic=useRef<SpeechInput|null>(null),speech=useRef<SpeechSynthesisUtterance|null>(null);
   const timer=useRef<ReturnType<typeof setTimeout>>();
   const audioContext=useRef<AudioContext|null>(null),audioSource=useRef<AudioBufferSourceNode|null>(null),audioRequest=useRef<AbortController|null>(null);
   const epoch=useRef(0), running=useRef(false),mutedRef=useRef(false),replying=useRef(false);
-  const [phase,setPhase]=useState<"idle"|"listening"|"thinking"|"speaking"|"muted">("idle");
+  const [phase,setPhase]=useState<"idle"|"starting"|"listening"|"thinking"|"speaking"|"muted"|"paused">("idle");
+  const [pauseReason,setPauseReason]=useState("");
   const preferences=useRef({lang:options.lang,online:options.online,playbackOnline:false,playbackLang:options.lang});
   const pendingPlayback=useRef<{online:boolean;lang:string}|null>(null);
   const [playbackIssue,setPlaybackIssue]=useState<{lang:string;alternatives:string[];remoteAvailable:boolean;localAvailable:boolean}|null>(null);
@@ -28,11 +29,17 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
     if(replying.current){replying.current=false;current.current.abort();}
   }
   function stop(){
-    running.current=false;mutedRef.current=false;cancelCurrent();void audioContext.current?.close().catch(()=>{});audioContext.current=null;setPhase("idle");
+    running.current=false;mutedRef.current=false;cancelCurrent();void audioContext.current?.close().catch(()=>{});audioContext.current=null;setPauseReason("");setPhase("idle");
   }
-  function end(message:string){stop();current.current.notify(message);}
+  function pause(message:string){cancelCurrent();mutedRef.current=false;setPauseReason(message);setPhase("paused");}
+  function end(message:string){pause(message);}
+  function changeSpeech(){
+    pendingPlayback.current={online:preferences.current.playbackOnline,lang:preferences.current.playbackLang};
+    stop();current.current.consent();
+  }
   function listen(){
     if(!running.current||mutedRef.current)return;
+    if(document.hidden||current.current.suspended)return pause("Voice paused. Return to chat and retry.");
     const ticket=++epoch.current,active=()=>ticket===epoch.current&&running.current&&!mutedRef.current;
     const lang=preferences.current.lang,online=preferences.current.online;
     const EngineClass=lang==="cloud-auto"?localRecognition("",current.current.cloudSpeech):lang==="auto"?localRecognition(current.current.bridgeToken||""):engine();
@@ -43,14 +50,15 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
       if("processLocally" in rec&&lang!=="auto"&&lang!=="cloud-auto")rec.processLocally=!online;
       rec.lang=lang;rec.interimResults=false;
       let text="";
-      mic.current=rec;setPhase("listening");
+      mic.current=rec;setPauseReason("");setPhase("starting");
+      rec.onstart=()=>{if(active())setPhase("listening");};
       rec.onprocessing=()=>{if(active())setPhase("thinking");};
       rec.onresult=e=>{if(active()&&mic.current===rec)text=speechText(e);};
-      rec.onerror=e=>{if(active()&&mic.current===rec){if(!online&&e.error==="language-not-supported"){stop();current.current.consent();}else end(speechError(e.error));}};
+      rec.onerror=e=>{if(active()&&mic.current===rec){if(!online&&e.error==="language-not-supported"){changeSpeech();}else end(speechError(e.error));}};
       rec.onend=async()=>{
         if(!active()||mic.current!==rec)return;
         mic.current=null;
-        if(!text)return end("No speech detected. Start voice conversation again when ready.");
+        if(!text)return end("No speech detected. Retry when ready.");
         replying.current=true;setPhase("thinking");
         try{
           const answer=await current.current.ask(text);
@@ -110,7 +118,11 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
   }
   function start(online=options.online,lang=options.lang,playbackOnline=false,playbackLang=lang){
     if(running.current)return;
+    if(document.hidden||current.current.suspended)return current.current.notify("Return to chat before starting the microphone.");
     if(!current.current.enabled||!current.current.model)return current.current.notify("Connect your model and unlock storage before voice conversation.");
+    if(lang==="auto"&&!current.current.bridgeToken?.trim()){
+      pendingPlayback.current={online:playbackOnline,lang:playbackLang};current.current.consent();return;
+    }
     const voices=window.speechSynthesis?.getVoices()||[];
     if(lang==="cloud-auto"&&(!current.current.cloudSpeech?.allowed||!current.current.cloudSpeech.model))return current.current.notify(speechError("cloud-auto-consent"));
     if(playbackLang!=="auto"&&playbackLang!=="cloud-auto"&&!playbackVoice(voices,playbackLang,playbackOnline)&&!current.current.bridgeToken?.trim()){
@@ -126,19 +138,20 @@ export function useVoiceConversation(options:{enabled:boolean;model:string;lang:
     if(current.current.bridgeToken?.trim()&&typeof AudioContext!=="undefined"){try{audioContext.current=new AudioContext();void audioContext.current.resume().catch(()=>{});}catch{audioContext.current=null;}}
     running.current=true;mutedRef.current=false;listen();
   }
-  function resumeConsent(online:boolean,lang:string){const pending=pendingPlayback.current;pendingPlayback.current=null;start(online,lang,pending?.online||false,pending?.lang||lang);}
+  function resumeConsent(online:boolean,lang:string){const pending=pendingPlayback.current;pendingPlayback.current=null;const playback=pending?.lang;start(online,lang,pending?.online||false,playback&&playback!=="auto"&&playback!=="cloud-auto"?playback:lang);}
   function dismissPlayback(){pendingPlayback.current=null;setPlaybackIssue(null);}
   function mute(){if(!running.current)return;mutedRef.current=true;cancelCurrent();setPhase("muted");}
-  function resume(){if(!running.current)return;mutedRef.current=false;listen();}
+  function resume(){if(!running.current)return;mutedRef.current=false;setPauseReason("");listen();}
   function interrupt(){if(!running.current||mutedRef.current)return;cancelCurrent();listen();}
+  useEffect(()=>{if(options.suspended&&running.current)pause("Voice paused while another panel or attachment is open. Retry when ready.");},[options.suspended]);
   useEffect(()=>{
     if(!options.enabled){stop();dismissPlayback();}
-    const hide=()=>{if(document.hidden)stop();};
+    const hide=()=>{if(document.hidden&&running.current)pause("Microphone paused while this tab is hidden. Resume when ready.");};
     const synth=window.speechSynthesis;
     const refreshVoices=()=>setPlaybackIssue(issue=>issue?inspectVoices(issue.lang):null);
     synth?.addEventListener?.("voiceschanged",refreshVoices);
     synth?.getVoices();document.addEventListener("visibilitychange",hide);
     return ()=>{synth?.removeEventListener?.("voiceschanged",refreshVoices);document.removeEventListener("visibilitychange",hide);stop();};
   },[options.enabled]);
-  return {phase,start,stop,mute,resume,interrupt,playbackIssue,dismissPlayback,resumeConsent};
+  return {phase,pauseReason,start,stop,mute,resume,interrupt,changeSpeech,playbackIssue,dismissPlayback,resumeConsent};
 }
