@@ -879,3 +879,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .code-heading-actions{display:flex;align-items:center;gap:6px}.chat-code .tok-keyword,.chat-code .tok-operatorKeyword{color:#c99aff}.chat-code .tok-string,.chat-code .tok-string2{color:#9bd6a9}.chat-code .tok-number,.chat-code .tok-bool,.chat-code .tok-null{color:#f1bd81}.chat-code .tok-comment{color:#9299a9;font-style:italic}.chat-code .tok-variableName,.chat-code .tok-propertyName{color:#d8e2fb}.chat-code .tok-variableName.tok-definition,.chat-code .tok-propertyName.tok-definition,.chat-code .tok-function{color:#8bbdff}.chat-code .tok-typeName,.chat-code .tok-className,.chat-code .tok-tagName{color:#f0a8a4}.chat-code .tok-operator,.chat-code .tok-punctuation{color:#b7bdd0}.code-run-panel{display:grid;gap:6px;padding:8px 12px;border-top:1px solid #33343c}.code-run-panel>.chat-action{justify-self:start;color:#e9b698}.code-run-output>small{font-size:12px;color:#a6a7b0}.code-run-output pre{font-size:12px;max-height:160px;overflow:auto;white-space:pre-wrap;margin:6px 0;background:#101116}.chat-code .code-run-output pre{padding:8px;border:1px solid #303138;border-radius:6px}
 
 @media(min-width:541px){.settings .storage-location-card,.settings .storage-encryption-row{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:14px}.settings .storage-location-card>.storage-card-head,.settings .storage-encryption-row>.storage-card-head{grid-column:1}.settings .storage-location-card>.term-settings-actions,.settings .storage-encryption-row>.storage-lock-button{grid-column:2;grid-row:1;align-self:center}.settings .storage-location-card>small,.settings .storage-encryption-row>small{grid-column:1/-1}.settings .storage-location-card>.term-settings-actions{flex-wrap:nowrap}.settings .storage-location-card>.term-settings-actions button{white-space:nowrap}}
+
+/* Local storage: folder and OS protection on the left, password/security on the right. */
+.settings .storage-layout{display:grid;grid-template-columns:minmax(0,1fr);width:100%;gap:14px;align-items:start;min-width:0}
+.settings .storage-column{display:grid;gap:12px;min-width:0;align-content:start}
+.settings .storage-layout .storage-card{box-sizing:border-box;width:100%;padding:13px;border:1px solid #36363e;border-radius:11px;background:#121318;min-width:0}
+.settings .storage-layout .storage-card-icon{width:40px;height:40px;background:#30251f;border:1px solid #634838;border-radius:10px}
+.settings .storage-layout .storage-card-icon.secure{background:#192b24;border-color:#42654f}
+.settings .storage-layout .storage-location-card,.settings .storage-layout .storage-encryption-row{grid-template-columns:minmax(0,1fr);align-items:stretch}
+.settings .storage-layout .storage-location-card>.term-settings-actions,.settings .storage-layout .storage-encryption-row>.storage-lock-button{grid-column:1;grid-row:auto;justify-self:stretch}
+.settings .storage-layout .storage-card .term-settings-actions{justify-content:stretch;flex-wrap:wrap;min-width:0}
+.settings .storage-layout .storage-card .term-settings-actions button{flex:1;white-space:normal;min-width:0}
+.settings .storage-layout .storage-password-form,.settings .storage-layout .storage-password-form label,.settings .storage-layout .storage-password-form input{min-width:0;width:100%;box-sizing:border-box}
+.settings .storage-layout .storage-card-head>div{min-width:0}
+@media(min-width:700px){.settings .storage-layout.has-security{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.settings .storage-layout .storage-card{padding:11px}.settings .storage-layout .storage-card-icon{width:34px;height:34px}}

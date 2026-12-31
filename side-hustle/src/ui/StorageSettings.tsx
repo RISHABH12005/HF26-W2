@@ -27,6 +27,9 @@ export function StorageSettings(p:Props){
   const location=p.folderName||p.setupName||p.pendingName||p.lockedName||p.missingName||"No folder selected";
   return <>
     <div className="connection-heading"><div><h2>Local storage</h2></div><span className={"provider-status"+(p.ready?" online":"")}>{p.ready?"● Local":locked?"Locked":setup?"Password required":"○ Setup required"}</span></div>
+    {p.error&&<p className="term-settings-error" role="alert">{p.error}</p>}
+    <div className={"storage-layout"+(locked||setup||p.missingName||p.encrypted?" has-security":"")}>
+      <div className="storage-column storage-folder-column">
     <section className="storage-card storage-location-card">
       <div className="storage-card-head"><span className="storage-card-icon"><FolderOpen size={21}/></span><div><strong title={location}>{location}</strong><small>{p.opening?"Working…":p.ready?p.status:locked?"Password required":setup?"Encryption required":p.pendingName?"Permission required":"Choose a dedicated local folder"}</small></div>{p.ready&&<Check size={18} className="storage-check"/>}</div>
       <div className="term-settings-actions">
@@ -36,7 +39,9 @@ export function StorageSettings(p:Props){
       </div>
       {p.encrypted&&<small>Lock before changing folders. <InfoTip label="Changing folders" text="Lock the encrypted workspace first, so private chats cannot be copied into an unencrypted folder."/></small>}
     </section>
-    {p.error&&<p className="term-settings-error" role="alert">{p.error}</p>}
+    <section className="storage-card"><div className="storage-card-head"><span className="storage-card-icon"><ShieldOff size={20}/></span><div><strong>Physical folder protection</strong><small>Windows File Explorer can still delete files.</small></div><span className="storage-badge">OS only</span></div><small>Keep a separate backup. <InfoTip label="Physical folder protection" text="Operating-system permissions control deletion outside My AI. Password encryption does not prevent an authorized OS user from deleting the JSON."/></small></section>
+      </div>
+      {(locked||setup||p.missingName||p.encrypted)&&<div className="storage-column storage-security-column">
     {p.missingName&&<section className="storage-card"><div className="storage-card-head"><span className="storage-card-icon"><ShieldOff size={20}/></span><div><strong>Missing data file</strong><small>{p.missingName}</small></div></div><small>Restore a backup to recover old chats, or start empty. Creating a new workspace will not restore previous chats or API keys.</small><button className="storage-lock-button" type="button" disabled={p.busy} onClick={p.onCreateMissing}>Create new empty workspace</button></section>}
 
     {locked&&<section className="storage-card"><div className="storage-card-head"><span className="storage-card-icon"><LockKeyhole size={20}/></span><div><strong>Unlock {p.lockedName}</strong><small>Local password only.</small></div></div><PasswordForm key={p.lockedName} unlock busy={p.busy} onSubmit={p.onUnlock} onCancel={p.onCancelUnlock}/></section>}
@@ -54,7 +59,9 @@ export function StorageSettings(p:Props){
         <div className="storage-card-head"><span className={"storage-card-icon"+(p.protectedFromDeletion?" secure":"")}>{p.protectedFromDeletion?<ShieldCheck size={21}/>:<ShieldOff size={21}/>}</span><div><strong>Deletion protection <InfoTip label="Deletion protection limits" text="When on, My AI blocks workspace delete, cut, move and rename; chat deletion requires confirmation. Windows File Explorer and other apps retain their usual permissions."/></strong><small>In My AI only.</small></div><button type="button" className="storage-switch" role="switch" aria-checked={p.protectedFromDeletion} aria-label="Deletion protection" disabled={p.busy||!p.ready} onClick={p.onToggleProtection}><span/></button></div>
       </section>
     </>}
-    <section className="storage-card"><div className="storage-card-head"><span className="storage-card-icon"><ShieldOff size={20}/></span><div><strong>Physical folder protection</strong><small>Windows File Explorer can still delete files.</small></div><span className="storage-badge">OS only</span></div><small>Keep a separate backup. <InfoTip label="Physical folder protection" text="Operating-system permissions control deletion outside My AI. Password encryption does not prevent an authorized OS user from deleting the JSON."/></small></section>
+
+      </div>}
+    </div>
     <details className="provider-help storage-details"><summary><Database size={16}/> What's saved locally?</summary><div className="storage-file-row"><FileJson size={17}/><span><strong>side-hustle-data.json</strong><small>Chats, extracted sources, settings and usage</small></span></div><div className="storage-file-row"><Folder size={17}/><span><strong>workspace/</strong><small>Editable project files</small></span></div><div className="storage-file-row"><Folder size={17}/><span><strong>attachments/</strong><small>Original imported documents and images</small></span></div><p>API connections are encrypted in the JSON; companion tokens stay session-only. Cloud models receive the messages and excerpts you send.</p><p>Browser folder permission may be requested again. Keep backups separately.</p></details>
   </>;
 }

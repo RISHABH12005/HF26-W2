@@ -105,6 +105,11 @@ test("storage UI shows deletion protection, password encryption, and locked stat
   assert.match(locked,/Unlock Code/);
   assert.match(locked,/type="password"/);
   assert.doesNotMatch(locked,/role="switch"/);
+  assert.match(locked,/storage-layout has-security/);
+  assert.match(locked,/storage-folder-column[\s\S]*Choose storage folder[\s\S]*Physical folder protection[\s\S]*storage-security-column[\s\S]*Unlock Code/);
+  assert.match(encrypted,/storage-folder-column[\s\S]*Physical folder protection[\s\S]*storage-security-column[\s\S]*JSON encryption[\s\S]*Deletion protection/);
+  assert.match(normal,/storage-security-column[\s\S]*Encrypt existing data/);
+
 });
 
 test("app never activates an unencrypted folder or autosaves before password setup",()=>{
