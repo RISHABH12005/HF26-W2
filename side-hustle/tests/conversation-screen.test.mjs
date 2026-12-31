@@ -93,3 +93,16 @@ test("chat title rename validates the name and uses persisted session title stat
   assert.match(app,/title=\{sessionTitle\} onRename=\{setSessionTitle\}/);
   assert.match(app,/title:sessionTitle\|\|"Untitled chat"/);
 });
+
+test("simple Mermaid flowcharts render as bounded local SVG, unsupported syntax stays code",()=>{
+  const supported="```mermaid\nflowchart TD\nA[Start] --> B[End]\n```";
+  const html=renderToStaticMarkup(createElement(MessageCard,{message:{role:"assistant",content:supported},onCopy:copy}));
+  assert.match(html,/aria-label="Flowchart"/);
+  assert.match(html,/<svg/);
+  assert.match(html,/Diagram source/);
+  assert.match(html,/Copy code/);
+  const unsupported="```mermaid\nflowchart TD\nA --> B\nclick A https://invalid.example\n```";
+  const fallback=renderToStaticMarkup(createElement(MessageCard,{message:{role:"assistant",content:unsupported},onCopy:copy}));
+  assert.match(fallback,/copyable source/);
+  assert.doesNotMatch(fallback,/aria-label="Flowchart"/);
+});

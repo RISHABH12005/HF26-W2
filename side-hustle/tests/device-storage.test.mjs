@@ -311,3 +311,16 @@ test("remembered connection survives lock and reload only in the encrypted envel
   await reopened.lock();
   assert.equal((await new DeviceStore(folder).load(password,true)).savedApi,undefined);
 });
+
+test("speech language and explicit consent are authenticated encrypted settings, never default to online",async()=>{
+  const d=data();d.settings.voiceLang="en-IN";d.settings.onlineSpeech=true;
+  const folder=new Dir(),store=new DeviceStore(folder,true);
+  await store.load();await store.enableEncryption(d,"Synthetic speech preference password");
+  const raw=await (await(await folder.getFileHandle("side-hustle-data.json")).getFile()).text();
+  assert.doesNotMatch(raw,/onlineSpeech|en-IN/);
+  const decoded=await(new DeviceStore(folder,true)).load("Synthetic speech preference password",true);
+  assert.equal(decoded.settings.onlineSpeech,true);assert.equal(decoded.settings.voiceLang,"en-IN");
+  const invalid=data();invalid.settings.onlineSpeech="yes";invalid.settings.voiceLang="unexpected";
+  assert.equal(decodeData(invalid).settings.onlineSpeech,undefined);
+  assert.equal(decodeData(invalid).settings.voiceLang,undefined);
+});

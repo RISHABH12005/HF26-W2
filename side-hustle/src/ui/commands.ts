@@ -4,7 +4,7 @@ export const commands = [
   { id: "settings", title: "Settings", description: "Provider configuration and usage", slash: "/settings", shortcut: "Alt+3", code: "Digit3", icon: "⚙" },
   { id: "history", title: "History", description: "Find and reopen previous chats", slash: "/history", shortcut: "Alt+4", code: "Digit4", icon: "◷" },
   { id: "workspace", title: "Workspace", description: "Browse and edit workspace files", slash: "/workspace", shortcut: "Alt+5", code: "Digit5", icon: "▱" },
-  { id: "tools", title: "Tools", description: "Connect tools and attach sources", slash: "/tools", shortcut: "Alt+6", code: "Digit6", icon: "⌘" },
+  { id: "tools", title: "Tools", description: "Advanced companion and speech settings", slash: "/tools", shortcut: "Alt+6", code: "Digit6", icon: "⌘" },
   { id: "help", title: "Help", description: "View commands and keyboard shortcuts", slash: "/help", shortcut: "Alt+7", code: "Digit7", icon: "?" },
 ] as const;
 
@@ -43,6 +43,9 @@ export const helpSections = [
     { action: "Stop / unload local Ollama model¹", keys: "Esc Esc" },
     { action: "Return to newest message", keys: "Click Latest" },
     { action: "Copy message or code block", keys: "Click Copy" },
+    { action: "Attach files / folders", keys: "+ / folder icon / drag & drop" },
+    { action: "Read public links or search", keys: "Paste link / ask to search, then Send" },
+    { action: "Voice dictation / conversation", keys: "Mic / waveform button" },
   ] },
   { title: "Workspace explorer", rows: [
     { action: "Select file / folder", keys: "Left click" },

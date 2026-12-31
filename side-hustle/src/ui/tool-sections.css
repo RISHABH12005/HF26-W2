@@ -30,7 +30,7 @@
     display:flex;position:absolute;bottom:10px;right:12px;
     padding:0;min-height:0;border:0;background:none;
   }
-  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt):not(.quick-tools) {display:none}
+  .terminal-app .welcome-composer .welcome-controls > :not(button[type=submit]):not(.term-interrupt):not(.quick-tools):not(.attachment-folder):not(.voice-conversation):not(.direct-mic) {display:none}
   .terminal-app .welcome-composer textarea[id] {padding-right:102px}
 }
 .terminal-app .term-palette.compact-tools {width:min(100%,318px)}
@@ -85,3 +85,36 @@
 .terminal-app .voice-options .source-tool-card {padding:0;border:0}
 .terminal-app .source-tools .source-tool-card button {border:1px solid #393a42;border-radius:8px;background:#202128;color:inherit;padding:9px;cursor:pointer}
 .terminal-app .source-tools .source-tool-card button:disabled {opacity:.55}
+
+/* Retain the original composer position and visual tokens. Only native
+   attachment/folder and direct voice controls are displayed on desktop. */
+@media (min-width:651px) {
+  .terminal-app .welcome-composer .welcome-controls > .attachment-folder,
+  .terminal-app .welcome-composer .welcome-controls > .voice-conversation,
+  .terminal-app .welcome-composer .welcome-controls > .direct-mic {display:grid}
+  .terminal-app .welcome-composer textarea[id] {padding-right:165px}
+  .terminal-app .welcome-composer:has(.direct-mic) textarea[id] {padding-right:205px}
+}
+.terminal-app .voice-running {color:var(--accent)}
+.composer-attachments {display:flex;gap:5px;flex-wrap:wrap;padding:7px 12px 2px;max-height:120px;overflow:auto}
+.composer-attachment {display:flex;align-items:center;min-width:0;max-width:100%;gap:4px;background:#23232a;border:1px solid #393940;border-radius:7px;padding:3px 6px;color:#c3c4cb;font-size:12px}
+.composer-attachment>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-attachment button,.voice-session-bar button,.speech-consent button {display:grid;place-items:center;border:1px solid #41424c;border-radius:6px;background:#202128;color:inherit;padding:4px 7px;cursor:pointer;flex:none}
+.composer-attachment button:hover,.voice-session-bar button:hover,.speech-consent button:hover {color:var(--accent);border-color:var(--accent)}
+.composer-attachment button:disabled {opacity:.5}
+.voice-session-bar {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 12px 2px;color:var(--accent);font-size:12px}
+.voice-session-bar>span {flex:1}
+.speech-consent {padding:10px 12px;margin:6px 12px;background:#1c1d23;border:1px solid #41424c;border-radius:8px;display:grid;gap:7px;font-size:12px;overflow-wrap:anywhere}
+.speech-consent p {margin:0;color:#b9bac3;line-height:1.45}
+.speech-consent label {display:flex;align-items:center;gap:8px}
+.speech-consent select {background:#141519;color:inherit;border:1px solid #41424c;padding:5px;border-radius:6px}
+.speech-consent>div {display:flex;flex-wrap:wrap;gap:6px}
+@media(max-width:370px){
+  .welcome-control-spacer {min-width:0;flex:1}
+  .welcome-model {max-width:85px}
+  .welcome-controls .welcome-command {max-width:28px}
+}
+.chat-diagram {margin:0;overflow:auto;max-width:100%;padding:8px;background:#15161b}
+.chat-diagram svg {display:block;max-width:none;margin:auto}
+.chat-diagram figcaption,.diagram-unsupported {font-size:11px;color:#a9abb4;padding:5px;display:block;white-space:normal}
+.diagram-source summary {font-size:12px;color:var(--accent);padding:8px;cursor:pointer}

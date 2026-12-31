@@ -1,9 +1,9 @@
-import type {fileEvents} from "./ToolsPanel";
+import type {attachmentEvents} from "./ComposerAttachments";
 import { Mic, ArrowUp, ChevronDown, Command, Cpu } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 type Props = {
-  tools:{listening:boolean;button:ReactNode;events:ReturnType<typeof fileEvents>;active:string}; input:string;
+  tools:{listening:boolean;button:ReactNode;events:ReturnType<typeof attachmentEvents>;active:string;details?:ReactNode}; input:string;
   inputRef:RefObject<HTMLTextAreaElement>;
   onChange:(value:string)=>void;
   onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void;
@@ -34,6 +34,7 @@ export function WelcomeScreen({tools,input,inputRef,onChange,onKeyDown,onVoice,o
     </div>
     <form {...tools?.events} className="term-welcome-input welcome-composer" onSubmit={event=>{event.preventDefault();onSend();}}>
       {slashMenu}
+      {tools?.details}
       <label className="welcome-sr-only" htmlFor="welcome-message">Message My AI</label>
       <textarea id="welcome-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder={tools?.listening?"Listening…":tools?.active||"Message My AI…"} rows={3}/>
       <div className="term-input-bottom welcome-controls">
@@ -46,6 +47,7 @@ export function WelcomeScreen({tools,input,inputRef,onChange,onKeyDown,onVoice,o
         <div className="welcome-control-spacer"/>
         <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={18}/></button>
       {tools?.button}
+      {!tools?.listening&&input.trim()&&<button type="button" className="welcome-command direct-mic" disabled={busy} onClick={onVoice} aria-label="Dictate additional text" title="Dictate additional text"><Mic size={17}/></button>}
         {tools?.listening?<button type="button" className="term-interrupt dictating" onClick={event=>{event.preventDefault();onVoice();}} aria-label="Stop dictation"><Mic size={18}/></button>:!input.trim()?<button type="submit" disabled={busy} aria-label="Dictate" title="Dictate" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={20}/></button>}
       </div>
     </form>

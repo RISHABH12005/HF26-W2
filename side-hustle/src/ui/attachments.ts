@@ -126,3 +126,31 @@ export async function readAttachmentBatch(files:File[],token:string,vision:strin
   }
   return {attached,failures};
 }
+
+/** Folder selections are one bounded reference, not wholesale uploads. Relative
+ * filenames only, a capped inventory, readable excerpts, unsupported entries
+ * reported; originals are not written to disk or sent to a remote model. */
+export async function folderAttachment(entries:import("./workspace-import.ts").ImportEntry[],token:string,vision:string,signal:AbortSignal,read=attachment){
+  const files=entries.filter((e):e is {path:string;file:File}=>!!e.file);
+  if(!files.length)throw Error("This folder contains no files.");
+  if(entries.length>250 || files.reduce((n,e)=>n+e.file.size,0)>100*1024*1024)throw Error("Choose up to 250 entries and 100 MiB per folder.");
+  const names=files.map(e=>e.path.replace(/[\r\n]/g," ").slice(0,240));
+  const root=names[0].split("/")[0];
+  let body="Selected folder: "+root+"\nFile inventory ("+files.length+"): \n"+names.join("\n");
+  let readable=0, failures=0, omitted=0, truncated=false;
+  // Read bounded excerpts from at most twelve files, prioritizing documents and code.
+  const relevant=files.filter(e=>/\.(txt|md|csv|json|xml|ya?ml|log|py|js|ts|tsx|html|css|java|c|cpp|rs|go|sql|srt|vtt|pdf|docx|pptx|png|jpe?g|webp|bmp|tiff?)$/i.test(e.file.name));
+  for(const entry of relevant.slice(0,12)){
+    signal.throwIfAborted();
+    try{
+      const source=await read(entry.file,token,vision,signal);signal.throwIfAborted();
+      const excerpt=source.text.slice(0,4500);
+      body+="\n\n--- "+entry.path.replace(/[\r\n]/g," ").slice(0,240)+" ---\n"+excerpt;
+      readable++;truncated ||= source.truncated||source.text.length>4500;
+    }catch(e){signal.throwIfAborted();failures++;}
+    if(body.length>=60_000)break;
+  }
+  omitted=files.length-readable-failures;
+  body+="\n\n"+readable+" files read; "+failures+" unavailable; "+omitted+" not read (unsupported type or bounded excerpt limit).";
+  return {id:crypto.randomUUID(),kind:"file" as const,label:"Folder · "+root,text:body.slice(0,60000),truncated:truncated||omitted>0||failures>0||body.length>60000};
+}

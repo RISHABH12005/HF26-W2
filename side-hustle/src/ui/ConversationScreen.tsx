@@ -1,13 +1,15 @@
-import type {fileEvents} from "./ToolsPanel";
+import type {attachmentEvents} from "./ComposerAttachments";
 import { Mic, ArrowDown, ArrowUp, Check, Command, Copy, History, LoaderCircle, MessageSquare, Plus, Square, UserRound, Sparkles } from "lucide-react";
 import { Children, isValidElement, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type ReactElement, type RefObject } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {parseFlowchart} from "./flowchart";
+import {FlowchartView} from "./FlowchartView";
 import { isFailedMessage, type Message } from "./history";
 
 type CopyAction = (text:string)=>Promise<boolean>;
 type ComposerProps = {
-  tools:{listening:boolean;button:ReactNode;events:ReturnType<typeof fileEvents>;active:string}; input:string; inputRef:RefObject<HTMLTextAreaElement>; onChange:(value:string)=>void;
+  tools:{listening:boolean;button:ReactNode;events:ReturnType<typeof attachmentEvents>;active:string;details?:ReactNode}; input:string; inputRef:RefObject<HTMLTextAreaElement>; onChange:(value:string)=>void;
   onKeyDown:(event:KeyboardEvent<HTMLTextAreaElement>)=>void; onVoice:()=>void; onSend:()=>void;
   onCommands:()=>void; onInterrupt:()=>void;
   sending:boolean; busy:boolean; generationStatus:string; slashMenu:ReactNode;
@@ -16,12 +18,14 @@ type ComposerProps = {
 export function ChatComposer({tools,input,inputRef,onChange,onKeyDown,onVoice,onSend,onCommands,onInterrupt,sending,busy,generationStatus,slashMenu}:ComposerProps) {
   return <form {...tools?.events} className="term-composer welcome-composer chat-composer" onSubmit={event=>{event.preventDefault();if(input.trim()&&!busy)onSend();}}>
     {slashMenu}
+      {tools?.details}
     <label className="welcome-sr-only" htmlFor="chat-message">Message My AI</label>
     <textarea id="chat-message" ref={inputRef} value={input} onChange={event=>onChange(event.target.value)} onKeyDown={onKeyDown} placeholder={tools?.listening?"Listening…":tools?.active||"Message My AI…"} rows={2}/>
     <div className="term-input-bottom welcome-controls">
       <div className="welcome-control-spacer"/>
       <button type="button" className="welcome-command" onClick={onCommands} aria-label="Open commands" title="Commands (Ctrl / ⌘ + K)"><Command size={17}/></button>
       {tools?.button}
+      {!tools?.listening&&input.trim()&&<button type="button" className="welcome-command direct-mic" disabled={busy} onClick={onVoice} aria-label="Dictate additional text" title="Dictate additional text"><Mic size={17}/></button>}
       {sending&&!generationStatus?<button type="button" className="term-interrupt" aria-label="Interrupt response" title="Interrupt response (Esc)" onClick={onInterrupt}><Square size={13} fill="currentColor"/></button>:tools?.listening?<button type="button" className="term-interrupt dictating" onClick={event=>{event.preventDefault();onVoice();}} aria-label="Stop dictation"><Mic size={18}/></button>:!input.trim()?<button type="submit" disabled={busy} aria-label="Dictate" title="Dictate" onClick={event=>{event.preventDefault();onVoice();}}><Mic size={18}/></button>:<button type="submit" disabled={!input.trim()||busy} aria-label="Send message" title="Send message (Enter)"><ArrowUp size={18}/></button>}
     </div>
   </form>;
@@ -32,7 +36,10 @@ function CodeBlock({children,onCopy}:{children:ReactNode;onCopy:CopyAction}) {
   const code=isValidElement(child)?(child as ReactElement<{children?:ReactNode;className?:string}>).props:undefined;
   const raw=typeof code?.children==="string"?code.children.replace(/\n$/,""):"";
   const language=code?.className?.match(/(?:^|\s)language-([^\s]+)/)?.[1]||"Code";
-  return <div className="chat-code"><div className="chat-code-heading"><span>{language}</span><CopyButton text={raw} onCopy={onCopy} label="Copy code"/></div><pre>{children}</pre></div>;
+  const chart=language.toLowerCase()==="mermaid"?parseFlowchart(raw):null;
+  return <div className="chat-code"><div className="chat-code-heading"><span>{language}</span><CopyButton text={raw} onCopy={onCopy} label="Copy code"/></div>
+    {chart?<><FlowchartView chart={chart}/><details className="diagram-source"><summary>Diagram source</summary><pre>{children}</pre></details></>:<>{language.toLowerCase()==="mermaid"&&<small className="diagram-unsupported">Preview supports simple flowcharts; this diagram is shown as copyable source.</small>}<pre>{children}</pre></>}
+  </div>;
 }
 
 function CopyButton({text,onCopy,label="Copy message"}:{text:string;onCopy:CopyAction;label?:string}) {
