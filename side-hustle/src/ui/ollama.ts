@@ -1,3 +1,4 @@
+import {consumeChatResponse} from "./stream-response.ts";
 import { localUrl, ollamaModel, type ModelOption } from "./providers.ts";
 
 type LocalRequestInit = RequestInit & { targetAddressSpace: "loopback" };
@@ -87,13 +88,13 @@ export async function ollamaRuntimeContext(baseUrl: string, model: string, fetch
     return r.ok ? runtimeContext(await r.json(), model) : null;
   } catch { return null; }
 }
-export async function deviceRequest(action: "models" | "chat" | "stop", body: object, fetcher = fetch, signal?:AbortSignal) {
+export async function deviceRequest(action: "models" | "chat" | "stop", body: object, fetcher = fetch, signal?:AbortSignal,onDelta?:(text:string)=>void) {
   const timeout=AbortSignal.timeout(action==="chat"?250000:action==="stop"?20000:8000);
   const r = await fetcher("/api/device/ollama/" + action, {
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
     cache:"no-store",redirect:"error",signal:signal?AbortSignal.any([signal,timeout]):timeout
   });
-  const data = await r.json();
+  const data = onDelta?await consumeChatResponse(r,signal||timeout,onDelta):await r.json();
   if (!r.ok) throw new Error(data.error || "Local device connection failed.");
   return data;
 }

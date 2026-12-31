@@ -5,10 +5,10 @@ import { bridgeRequest, type Source } from "./tools";
 
 // Advanced setup remains available under /tools (Alt+6), not in the + button.
 export function ToolsPanel({token,setToken,sources,setSources,vision,setVision,
-  lang,setLang,online,setOnline,cloud,close}:{
+  lang,setLang,online,setOnline,streaming,setStreaming,cloud,close}:{
   token:string;setToken:(value:string)=>void;sources:Source[];setSources:(value:Source[])=>void;
   vision:string;setVision:(value:string)=>void;lang:string;setLang:(v:string)=>void;
-  online:boolean;setOnline:(v:boolean)=>void;cloud?:{provider:string;model:string;allowed:boolean;setAllowed:(v:boolean)=>void;setModel:(v:string)=>void;load:()=>Promise<string[]>};close:()=>void;
+  online:boolean;setOnline:(v:boolean)=>void;streaming:boolean;setStreaming:(v:boolean)=>void;cloud?:{provider:string;model:string;allowed:boolean;setAllowed:(v:boolean)=>void;setModel:(v:string)=>void;load:()=>Promise<string[]>};close:()=>void;
 }){
   const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const [speechModels,setSpeechModels]=useState<string[]>([]),[speechBusy,setSpeechBusy]=useState(false),[speechError,setSpeechError]=useState("");
@@ -41,6 +41,10 @@ export function ToolsPanel({token,setToken,sources,setSources,vision,setVision,
       {lang==="cloud-auto"&&<div className="provider-help"><p>{cloud?"The selected speech API receives recordings through this app and may charge for every transcription. No automatic cloud fallback.":"Connect OpenAI, OpenRouter or Groq to use cloud transcription."}</p>{cloud&&<><button type="button" className="term-settings-connect" disabled={speechBusy} onClick={async()=>{setSpeechBusy(true);setSpeechError("");cloud.setAllowed(false);try{const list=await cloud.load();setSpeechModels(list);if(list.length===0)setSpeechError("No speech models reported.");}catch(e){setSpeechError(e instanceof Error?e.message:"Speech discovery failed.");}finally{setSpeechBusy(false);}}}>{speechBusy?"Checking…":"Find speech models"}</button><label>Speech model<select value={cloud.model} onChange={e=>{cloud.setModel(e.target.value);cloud.setAllowed(false);}}><option value="">Select a speech model</option>{[...new Set([cloud.model,...speechModels].filter(Boolean))].map(id=><option key={id} value={id}>{id}</option>)}</select></label><label><input type="checkbox" disabled={!cloud.model} checked={cloud.allowed} onChange={e=>cloud.setAllowed(e.target.checked)}/>Allow audio upload and potential transcription charges for this session</label></>}{speechError&&<small role="alert">{speechError}</small>}</div>}
       {lang!=="auto"&&lang!=="cloud-auto"&&<label><input type="checkbox" checked={online} onChange={e=>setOnline(e.target.checked)}/>Allow online browser recognition (microphone audio may leave device)</label>}
       <small>Speech engines <InfoTip label="Speech support" text="Auto detects speech with a configured local multilingual Whisper companion. Fixed languages use browser speech. If unavailable, type or use Windows voice typing (Win+H). Online audio or playback text may leave your device only with permission."/></small>
+    </details>
+    <details className="tool-section">
+      <summary>Model response</summary>
+      <label><input type="checkbox" checked={streaming} onChange={e=>setStreaming(e.target.checked)}/>Live streaming <InfoTip label="Streaming support" text="Receive actual text chunks while the model generates. Turn this off for providers or models that reject streaming. No additional inference request is sent automatically."/></label>
     </details>
     <details className="tool-section">
       <summary>Sources{sources.length?` · ${sources.length}`:""}</summary>

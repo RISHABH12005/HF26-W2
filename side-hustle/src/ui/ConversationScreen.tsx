@@ -122,11 +122,11 @@ export function ChatTitle({title,onRename}:{title:string;onRename:(value:string)
 }
 
 type ConversationProps=ComposerProps&{
-  messages:readonly Message[]; title:string; stopping:boolean;
+  messages:readonly Message[]; title:string; stopping:boolean; streamedText?:string;
   onCopy:CopyAction; onNew:()=>void; onHistory:()=>void; onRename:(title:string)=>void;
 };
 export function ConversationScreen(props:ConversationProps) {
-  const {messages,title,stopping,sending,generationStatus,onCopy,onNew,onHistory,onRename,onCommands,busy}=props;
+  const {messages,title,stopping,sending,generationStatus,streamedText,onCopy,onNew,onHistory,onRename,onCommands,busy}=props;
   const scroll=useRef<HTMLDivElement>(null);
   const follow=useRef(true);
   const [showLatest,setShowLatest]=useState(false);
@@ -134,7 +134,7 @@ export function ConversationScreen(props:ConversationProps) {
     const el=scroll.current;if(!el)return;
     follow.current=true;el.scrollTop=el.scrollHeight;setShowLatest(false);
   }
-  useEffect(()=>{if(follow.current||messages.at(-1)?.role==="user"&&sending)jumpToLatest();},[messages,sending,generationStatus]);
+  useEffect(()=>{if(follow.current||messages.at(-1)?.role==="user"&&sending)jumpToLatest();},[messages,sending,generationStatus,streamedText]);
   return <section className="term-conversation chat-redesigned" aria-label="Conversation">
     <header className="chat-header">
       <ChatTitle title={title} onRename={onRename}/>
@@ -143,7 +143,8 @@ export function ConversationScreen(props:ConversationProps) {
     <div className="chat-scroll" ref={scroll} onScroll={event=>{const el=event.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<80;setShowLatest(!follow.current);}}>
       <div className="chat-thread">
         {messages.map((message,index)=><MessageCard key={index} message={message} onCopy={onCopy}/>)}
-        {sending&&!generationStatus&&<div className="chat-generation" role="status"><LoaderCircle className="term-spin" size={16}/> <span>Thinking…</span><small>Esc to interrupt</small></div>}
+        {sending&&streamedText&&!generationStatus&&<article className="chat-message assistant" aria-label="Streaming response"><div className="chat-message-heading"><span className="chat-avatar" aria-hidden="true"><Sparkles size={15}/></span><strong>My AI</strong></div><div className="chat-content chat-user-text">{streamedText}</div></article>}
+        {sending&&!generationStatus&&!streamedText&&<div className="chat-generation" role="status"><LoaderCircle className="term-spin" size={16}/> <span>Thinking…</span><small>Esc to interrupt</small></div>}
         {generationStatus&&<div className="chat-generation" role="status">{stopping&&<LoaderCircle className="term-spin" size={16}/>}<span>{generationStatus}</span></div>}
       </div>
     </div>

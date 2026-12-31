@@ -44,3 +44,16 @@ test("local chat disconnect cancels upstream generation",async()=>{
   assert.equal(response.value,undefined);
   assert.equal(response.listenerCount("close"),0);
 });
+test("local device forwards native partial stream and final context without fake chunks",async()=>{
+  let release;const events=[];
+  const response=Object.assign(new EventEmitter(),res(),{
+    set(){return this},flushHeaders(){this.headersSent=true;},write(value){const event=JSON.parse(value);events.push(event);if(event.kind==="delta"&&event.text==="first")release();},end(value){events.push(JSON.parse(value));this.writableEnded=true;}
+  });
+  await localDevice(req("http://127.0.0.1:3000","chat",{model:"demo:7b",messages:[{role:"user",content:"hi"}],stream:true}),response,3000,async(url,opts)=>{
+    if(url.endsWith("/api/ps"))return Response.json({models:[{name:"demo:7b",context_length:4096}]});
+    assert.equal(JSON.parse(opts.body).stream,true);const enc=new TextEncoder();
+    return new Response(new ReadableStream({start(c){c.enqueue(enc.encode('{"message":{"content":"first"},"done":false}\n'));release=()=>{c.enqueue(enc.encode('{"message":{"content":" last"},"done":true,"prompt_eval_count":4,"eval_count":2}\n'));c.close();};}}),{headers:{"content-type":"application/x-ndjson"}});
+  });
+  assert.deepEqual(events.slice(0,2),[{kind:"delta",text:"first"},{kind:"delta",text:" last"}]);
+  assert.equal(events[2].kind,"done");assert.equal(events[2].data.context_length,4096);assert.equal(events[2].data.message.content,"first last");
+});

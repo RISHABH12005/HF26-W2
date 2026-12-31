@@ -57,6 +57,25 @@ def handler(origins, token):
             finished=threading.Event()
             cancelled=threading.Event()
             watcher=None
+            stream_started=False
+            def stream_event(value):
+                nonlocal stream_started
+                if cancelled.is_set(): raise ConnectionAbortedError("Request interrupted")
+                if not stream_started:
+                    self.send_response(200)
+                    self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+                    self.send_header("Vary", "Origin")
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection=True
+                    stream_started=True
+                self.wfile.write((json.dumps(value)+"\n").encode())
+                self.wfile.flush()
+            def failure(status, message):
+                if stream_started: stream_event({"kind":"error","error":"Model stream could not complete."})
+                else: self.reply(status, {"error":message})
             try:
                 self.connection.settimeout(15)
                 size = int(self.headers.get("Content-Length", "0"))
@@ -94,18 +113,22 @@ def handler(origins, token):
                     else:
                         result = extract(data)
                 elif self.path.startswith("/ollama/"):
-                    result = ollama_native(data, self.path.rsplit("/", 1)[-1], cancelled if watcher else None)
+                    args = {"on_delta":lambda text: stream_event({"kind":"delta","text":text})} if self.path=="/ollama/chat" and data.get("stream") is True else {}
+                    result = ollama_native(data, self.path.rsplit("/", 1)[-1], cancelled if watcher else None, **args)
                 else:
-                    result = compatible(data, self.path[1:], cancelled if watcher else None)
-                if not cancelled.is_set(): self.reply(200, result)
+                    args = {"on_delta":lambda text: stream_event({"kind":"delta","text":text})} if self.path=="/chat" and data.get("stream") is True else {}
+                    result = compatible(data, self.path[1:], cancelled if watcher else None, **args)
+                if not cancelled.is_set():
+                    if stream_started: stream_event({"kind":"done","data":result})
+                    else: self.reply(200, result)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 if not cancelled.is_set():
-                    try: self.reply(502, {"error":"Model connection closed unexpectedly."})
+                    try: failure(502, "Model connection closed unexpectedly.")
                     except OSError: pass
             except ValueError as exc:
-                if not cancelled.is_set(): self.reply(400, {"error": str(exc)[:250]})
+                if not cancelled.is_set(): failure(400, str(exc)[:250])
             except Exception:
-                if not cancelled.is_set(): self.reply(502, {"error": "Tool failed. Check the input, dependencies, network or model endpoint."})
+                if not cancelled.is_set(): failure(502, "Tool failed. Check the input, dependencies, network or model endpoint.")
             finally:
                 finished.set()
                 if watcher: watcher.join(0.2)

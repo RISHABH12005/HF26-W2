@@ -1,3 +1,4 @@
+import {consumeChatResponse,consumeDirectStream} from "./stream-response";
 import { matchesApi, type SavedApi } from "./saved-api";
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, FolderOpen, LoaderCircle, MessageSquare, Plus, Search, X, Upload, RefreshCw, FileImage, PanelLeft, File, SearchX, ArrowLeft, MoreHorizontal, FilePlus, FolderPlus, Trash2, Pencil, Copy, Scissors, ClipboardPaste, Link, ListCollapse, ChevronsDown, Download, CircleHelp } from "lucide-react";
@@ -184,12 +185,14 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [stopping,setStopping]=useState(false);
   const [generationStatus,setGenerationStatus]=useState("");
+  const [streamedText,setStreamedText]=useState("");
   const generation=useRef(new GenerationControl());
   const stoppingRef=useRef(false);
   const hintTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   useEffect(()=>()=>{if(hintTimer.current)clearTimeout(hintTimer.current);},[]);
   const [voiceLang,setVoiceLang]=useState<"auto"|"cloud-auto"|"hi-IN"|"en-IN"|"en-US">("auto");
   const [onlineSpeech,setOnlineSpeech]=useState(false);
+  const [streaming,setStreaming]=useState(true);
   const [provider, setProvider] = useState(false);
   const [apiProviderName,setApiProviderName]=useState("");
   const [providerKind, setProviderKind] = useState<ProviderName>("ollama");
@@ -291,7 +294,7 @@ export default function App() {
   },[model,provider,savedApi,providerKind,apiProviderName,compatibleUrl]);
   function snapshot(): DeviceData {
     const currentHistory = historyId && messages.length ? [{id:historyId,title:sessionTitle || "Untitled chat",updatedAt:Date.now(),messages}, ...history.filter(s=>s.id!==historyId)] : history;
-    return {version:1,savedApi: savedApi && provider && model && matchesApi(savedApi,configuredDestination(providerKind,apiProviderName,compatibleUrl)) ? {...savedApi,model} : savedApi,...(deletionProtected?{deletionProtected:true}:{}),history:currentHistory,usage,lastUsages,settings:{provider:providerKind,...(providerKind==="compatible"&&cleanProviderLabel(apiProviderName)?{providerLabel:cleanProviderLabel(apiProviderName)}:{}),model:model || preferredModel,ollamaUrl,compatibleUrl,mode:"Build",voiceLang,...(onlineSpeech?{onlineSpeech:true}:{})},activeId:historyId,sources,
+    return {version:1,savedApi: savedApi && provider && model && matchesApi(savedApi,configuredDestination(providerKind,apiProviderName,compatibleUrl)) ? {...savedApi,model} : savedApi,...(deletionProtected?{deletionProtected:true}:{}),history:currentHistory,usage,lastUsages,settings:{provider:providerKind,...(providerKind==="compatible"&&cleanProviderLabel(apiProviderName)?{providerLabel:cleanProviderLabel(apiProviderName)}:{}),model:model || preferredModel,ollamaUrl,compatibleUrl,mode:"Build",voiceLang,...(onlineSpeech?{onlineSpeech:true}:{}),...(!streaming?{streaming:false}:{})},activeId:historyId,sources,
       sessionSources:{...sessionSources,...(historyId?{[historyId]:sources}:{})}};
   }
   snapshotRef.current = snapshot();
@@ -384,7 +387,7 @@ export default function App() {
     fileSaves.rebase();
     setDeletionProtected(data.deletionProtected===true);
     setExpandedFolders(new Set());setHistoryQuery("");setDeleteHistoryId("");setFileError("");setGenerationStatus("");
-    setOnlineSpeech(data.settings.onlineSpeech===true);setVoiceLang(data.settings.voiceLang||"auto");setVision("");setSavedApi(data.savedApi);
+    setOnlineSpeech(data.settings.onlineSpeech===true);setStreaming(data.settings.streaming!==false);setVoiceLang(data.settings.voiceLang||"auto");setVision("");setSavedApi(data.savedApi);
     setReplacingApi(false);
     const restored=data.settings.provider!=="ollama"?data.savedApi:undefined;
     autoRestoreApi.current=!!restored;
@@ -565,7 +568,7 @@ export default function App() {
     },e=>{
       if(generation===saveGeneration.current){if(e instanceof MissingEncryptedDataError)setMissingFolder(store.folder);setStorageError(e instanceof Error?e.message:"Local save failed.");setSaveStatus("Not saved");setSaveFailed(true);}
     });
-  },[store,savedApi,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,apiProviderName,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected,encryptedStorage,voiceLang,onlineSpeech]);
+  },[store,savedApi,storageBusy,history,historyId,messages,sessionTitle,sources,sessionSources,usage,lastUsages,providerKind,apiProviderName,model,preferredModel,ollamaUrl,compatibleUrl,usageHydrated,saveFailed,deletionProtected,encryptedStorage,voiceLang,onlineSpeech,streaming]);
   useEffect(() => {
     if (["127.0.0.1", "localhost"].includes(window.location.hostname)) {
       fetch("/api/config", {cache:"no-store"}).then(r => r.json()).then(data => setLocalDevice(data.localDevice === true)).catch(() => {});
@@ -1130,9 +1133,15 @@ export default function App() {
         else await unloadOllama(ollamaUrl,model);
       }:undefined;
     if(hintTimer.current)clearTimeout(hintTimer.current);
-    setGenerationStatus("");
+    setGenerationStatus("");setStreamedText("");
     const request=generation.current.start(unload);
     const signal=request.controller.signal;
+    let bufferedText="",streamFrame=0;
+    const onDelta=(text:string)=>{
+      if(signal.aborted)return;
+      bufferedText+=text;
+      if(!streamFrame)streamFrame=requestAnimationFrame(()=>{streamFrame=0;if(!signal.aborted)setStreamedText(bufferedText);});
+    };
     if (!historyId) setHistoryId(crypto.randomUUID());
     if(!voice)setInput(""); setSlashDismissed(false); const next = [...messages, { role: "user" as const, content: text }]; setMessages(next); setSending(true);
     if (!sessionTitle) setSessionTitle(text.length > 48 ? text.slice(0, 48) + "…" : text);
@@ -1161,28 +1170,28 @@ export default function App() {
         {role: "user", content: requestMessage}
       ];
       const nativeData = providerKind === "ollama" && transport !== "direct"
-        ? transport === "device" ? await deviceRequest("chat", {model, messages: conversation},fetch,signal)
-        : await bridgeRequest("ollama/chat", bridgeToken, {baseUrl: ollamaUrl, model, messages: conversation},fetch,signal)
+        ? transport === "device" ? await deviceRequest("chat", {model, messages: conversation,stream:streaming},fetch,signal,streaming?onDelta:undefined)
+        : await bridgeRequest("ollama/chat", bridgeToken, {baseUrl: ollamaUrl, model, messages: conversation,stream:streaming},fetch,signal,streaming?onDelta:undefined)
         : null;
       const compatibleData = providerKind === "compatible" ? transport==="companion"
-        ? await bridgeRequest("chat", bridgeToken, {baseUrl: compatibleEndpoint(compatibleUrl).base, apiKey: providerApiKey.trim(), model, messages: conversation},fetch,signal)
-        : await customChat(compatibleUrl,providerApiKey.trim(),model,conversation,fetch,signal) : null;
+        ? await bridgeRequest("chat", bridgeToken, {baseUrl: compatibleEndpoint(compatibleUrl).base, apiKey: providerApiKey.trim(), model, messages: conversation,stream:streaming},fetch,signal,streaming?onDelta:undefined)
+        : await customChat(compatibleUrl,providerApiKey.trim(),model,conversation,fetch,signal,streaming?onDelta:undefined) : null;
       const response = providerKind === "compatible" || nativeData ? null : providerKind === "ollama"
         ? await ollamaFetch(ollamaUrl, "/api/chat", {
           method: "POST", signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             model,
-            stream: false,
+            stream: streaming,
             messages: conversation
           })
         })
         : await fetch("/api/chat", {
           method: "POST", signal,
           headers: { "Content-Type": "application/json", ...(providerApiKey.trim() ? { Authorization: `Bearer ${providerApiKey.trim()}` } : {}) },
-          body: JSON.stringify({ provider: providerKind, message: requestMessage, sessionId, model, history: conversation.slice(1, -1), fileContext: fileContext.slice(0, 2500), voice: Boolean(voice) })
+          body: JSON.stringify({ provider: providerKind, message: requestMessage, sessionId, model, history: conversation.slice(1, -1), fileContext: fileContext.slice(0, 2500), voice: Boolean(voice), stream: streaming })
         });
-      const data = response ? await response.json() : nativeData || compatibleData;
+      const data = response ? providerKind==="ollama" ? await consumeDirectStream(response,signal,"ollama",onDelta) : await consumeChatResponse(response,signal,onDelta) : nativeData || compatibleData;
       signal.throwIfAborted();
       if (response && !response.ok) throw new Error(data.details || data.error || "Request failed. Check the AI provider configuration.");
       generation.current.finish(request);
@@ -1209,7 +1218,7 @@ export default function App() {
       }
       setMessages([...next, { role: "assistant", failed:true, model, content: localNetworkError ? "Lost the local Ollama connection. Reconnect in Settings and retry." : err instanceof Error ? err.message : "Request failed. Check the AI provider configuration." }]);
     }
-    finally { generation.current.finish(request);setSending(false); inputRef.current?.focus(); }
+    finally { if(streamFrame)cancelAnimationFrame(streamFrame);generation.current.finish(request);setSending(false);setStreamedText(""); inputRef.current?.focus(); }
   }
   const filteredCommands = filterCommands(query);
   const filteredHistory = searchHistory(history, historyQuery);
@@ -1250,14 +1259,14 @@ export default function App() {
   return <div className="terminal-app">
     {!palette && <button type="button" className="app-help-trigger" onClick={()=>runCommand("help")} title="Help & shortcuts (Alt+7)" aria-label="Help and shortcuts"><CircleHelp size={20} aria-hidden="true"/></button>}
     <main className="term-main">
-      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={reading||sending||connecting||stopping||voice.phase!=="idle"} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={reading||sending||connecting||stopping} generationStatus={generationStatus} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
+      {messages.length === 0 ? <WelcomeScreen input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onSelectModel={setModel} models={models} onModel={()=>runCommand("model")} onCommands={openCommands} onStorage={openStorage} model={model} storageReady={storageReady} storageLocked={!!lockedFolder&&!store} storageSetup={!!setupFolder&&!store} busy={reading||sending||connecting||stopping||voice.phase!=="idle"} slashMenu={slashMenu}/> : <ConversationScreen key={historyId} messages={messages} title={sessionTitle} onRename={setSessionTitle} input={input} inputRef={inputRef} onChange={typed} onKeyDown={handleComposerKeyDown} tools={composerTools} onVoice={microphone} onSend={()=>void send()} onCommands={openCommands} onNew={newSession} onHistory={()=>runCommand("history")} onInterrupt={handleGenerationEscape} sending={sending} stopping={stopping} busy={reading||sending||connecting||stopping} generationStatus={generationStatus} streamedText={streamedText} slashMenu={slashMenu} onCopy={async text=>{try{await navigator.clipboard.writeText(text);return true;}catch{notify("Could not copy to clipboard.");return false;}}}/>}
     </main>
     {palette && <div className={"term-overlay"+(palette==="files"?" workspace-fullscreen":"")} onMouseDown={e => { if (e.target === e.currentTarget && !storageBusy) setPalette(null); }}><section className={"term-palette" + (palette==="tools"?" compact-tools":"") + (palette === "files" ? " workspace" : "") + (palette === "settings" ? " settings" : "")}>
       {palette==="settings"?<SettingsHeader onClose={()=>{if(!storageBusy)setPalette(null);}}/>:palette!=="files"&&<div className="term-palette-title">{palette === "commands" ? "Commands" : palette === "models" ? "Select model" : palette === "tools" ? "Tools" : palette === "search" ? "History" : palette === "help" ? "Help & shortcuts" : "Workspace files"}<button onClick={() => setPalette(null)} aria-label="Close"><X size={13} /></button></div>}
       {palette === "commands" && <><div className="term-palette-search"><Search size={16} /><input autoFocus value={query} onChange={e => { setQuery(e.target.value); setActiveCommandIndex(0); }} onKeyDown={handleCommandSearchKeyDown} placeholder="Search commands or type /..." /></div><div className="term-palette-list">{filteredCommands.map((c,index) => <button key={c.id} className={index===activeCommandIndex ? "selected" : ""} onMouseEnter={()=>setActiveCommandIndex(index)} onClick={()=>runCommand(c.id)}><CommandIcon id={c.id}/><span><strong>{c.title}</strong><small>{c.description}</small></span><span className="command-bindings"><code>{c.slash}</code><kbd>{c.shortcut}</kbd></span></button>)}</div>{!filteredCommands.length && <div className="term-palette-empty">No matching commands.</div>}</>}
       {palette === "models" && <div className="term-palette-list">{models.length ? models.map(item => <button key={item.id} className={item.id === model ? "selected" : ""} disabled={sending || connecting} onClick={() => { setModel(item.id); setPalette(null); notify("Model selection updated"); }}><ModelMark id={item.id} label={item.label}/><span><strong>{displayModelName(item.label)}</strong><small title={getModelBillingLabel(providerKind,item,quota)}>{billingLabel(providerKind, item)}</small></span>{item.id === model && <span className="term-orange">✓</span>}</button>) : <div className="term-palette-empty">No models configured.</div>}</div>}
       {palette === "tools" && <ToolsPanel token={bridgeToken} setToken={setBridgeToken} sources={sources} setSources={setSources} vision={vision} setVision={setVision}
-        lang={voiceLang} setLang={language=>setVoiceLang(language as "auto"|"cloud-auto"|"hi-IN"|"en-IN"|"en-US")} online={onlineSpeech} setOnline={setOnlineSpeech} cloud={speechProvider?{provider:speechProvider,model:cloudSpeechModel,allowed:cloudSpeechAllowed,setAllowed:setCloudSpeechAllowed,setModel:setCloudSpeechModel,load:()=>fetchSpeechModels(speechProvider,providerApiKey)}:undefined} close={()=>{setPalette(null);inputRef.current?.focus();}}/>}
+        lang={voiceLang} setLang={language=>setVoiceLang(language as "auto"|"cloud-auto"|"hi-IN"|"en-IN"|"en-US")} online={onlineSpeech} setOnline={setOnlineSpeech} streaming={streaming} setStreaming={setStreaming} cloud={speechProvider?{provider:speechProvider,model:cloudSpeechModel,allowed:cloudSpeechAllowed,setAllowed:setCloudSpeechAllowed,setModel:setCloudSpeechModel,load:()=>fetchSpeechModels(speechProvider,providerApiKey)}:undefined} close={()=>{setPalette(null);inputRef.current?.focus();}}/>}
       {palette === "settings" && <><SettingsTabs active={settingsTab} tokenCount={tokenCount} onChange={tab=>{if(!storageBusy)setSettingsTab(tab);}}/>
       <div className="term-settings compact-settings" id="settings-content" role="tabpanel" aria-labelledby={"settings-tab-"+settingsTab} key={settingsTab} tabIndex={0} aria-label="AI provider settings">
         {settingsTab === "storage" ? <StorageSettings folderName={store?.folder.name} pendingName={pendingFolder?.name} lockedName={lockedFolder?.name} setupName={setupFolder?.name} missingName={missingFolder?.name} onCreateMissing={()=>void createNewMissingWorkspace()} migrating={encryptionSetup.current?.existing===true} ready={storageReady} busy={storageControlsBusy} opening={storageBusy} saveFailed={saveFailed} status={saveStatus} supported={supported()} error={storageError} encrypted={encryptedStorage} protectedFromDeletion={deletionProtected} onChoose={()=>void chooseStorage()} onRestore={()=>void chooseStorage(true)} onRetry={()=>void retrySave()} onToggleProtection={()=>void toggleDeletionProtection()} onEncrypt={encryptLocalStorage} onUnlock={unlockStorage} onLock={()=>void lockLocalStorage()} onCancelUnlock={store?()=>{setLockedFolder(null);setStorageError("");}:undefined}/> : settingsTab === "connection" ? <>

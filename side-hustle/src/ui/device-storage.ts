@@ -11,7 +11,7 @@ export type DeviceFolder = FileSystemDirectoryHandle & {
   requestPermission(options: {mode:"readwrite"}): Promise<PermissionState>;
   entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
 };
-export type SavedSettings = { provider: ProviderName; providerLabel?: string; model: string; ollamaUrl: string; compatibleUrl: string; mode: "Build" | "Plan"; voiceLang?: "auto" | "cloud-auto" | "hi-IN" | "en-IN" | "en-US"; onlineSpeech?:boolean };
+export type SavedSettings = { provider: ProviderName; providerLabel?: string; model: string; ollamaUrl: string; compatibleUrl: string; mode: "Build" | "Plan"; voiceLang?: "auto" | "cloud-auto" | "hi-IN" | "en-IN" | "en-US"; onlineSpeech?:boolean; streaming?:boolean };
 export type DeviceData = {
   version: 1; history: ChatSession[]; usage: UsageLedger; lastUsages: Record<string, LastUsage>;
   settings: SavedSettings; activeId: string; sources: Source[];
@@ -80,7 +80,7 @@ export function decodeData(value:unknown): DeviceData {
   const settings:SavedSettings = {
     provider:ollamaCloud?"ollama-cloud":Object.hasOwn(providerNames,d.settings.provider)?d.settings.provider:"ollama",
     ...(!ollamaCloud&&d.settings.provider==="compatible"&&cleanProviderLabel(d.settings.providerLabel)?{providerLabel:cleanProviderLabel(d.settings.providerLabel)}:{}),
-    ...(d.settings.onlineSpeech===true?{onlineSpeech:true}:{}),...(["auto","cloud-auto","hi-IN","en-IN","en-US"].includes(d.settings.voiceLang||"")?{voiceLang:d.settings.voiceLang}:{}),
+    ...(d.settings.onlineSpeech===true?{onlineSpeech:true}:{}),...(d.settings.streaming===false?{streaming:false}:{}),...(["auto","cloud-auto","hi-IN","en-IN","en-US"].includes(d.settings.voiceLang||"")?{voiceLang:d.settings.voiceLang}:{}),
     model:string(d.settings.model),mode:d.settings.mode==="Plan"?"Plan":"Build",
     ollamaUrl:safeUrl(d.settings.ollamaUrl,"http://127.0.0.1:11434").replace(/\/$/,""),
     compatibleUrl:ollamaCloud?"https://ollama.com/api":d.settings.compatibleUrl===""?"":safeUrl(d.settings.compatibleUrl,"http://127.0.0.1:1234/v1"),

@@ -22,7 +22,7 @@ def public_ip(address):
     ip = ipaddress.ip_address(address)
     return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local)
 
-def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, limit=MAX_DOWNLOAD, timeout=15, cancelled=None):
+def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, limit=MAX_DOWNLOAD, timeout=15, cancelled=None, stream_handler=None):
     """Resolve once and pin the connection; never follow redirects or send cookies."""
     u = urlsplit(url)
     if u.scheme not in (("http", "https") if local else ("https",)) or not u.hostname or u.username or u.password or u.fragment:
@@ -69,6 +69,9 @@ def fetch_bytes(url, *, headers=None, method="GET", payload=None, local=False, l
         response = conn.getresponse()
         if not 200 <= response.status < 300:
             raise ValueError(f"Remote server returned HTTP {response.status}; redirects are not followed.")
+        content_type = response.getheader("Content-Type", "")
+        if stream_handler and ("event-stream" in content_type or "ndjson" in content_type):
+            return stream_handler(response), content_type
         raw = response.read(limit + 1)
         if len(raw) > limit:
             raise ValueError("Remote response exceeds the size limit.")
@@ -368,7 +371,54 @@ def extract(data):
         raise ValueError("No readable text found. OCR cannot interpret non-text images.")
     return {"label": label, "text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT, "kind": kind}
 
-def compatible(data, action, cancelled=None):
+def read_model_stream(response, native, on_delta, cancelled=None):
+    """Bounded actual upstream streaming; retain only visible answer text."""
+    answer, fields, usage, last, done, total = [], [], {}, {}, False, 0
+    def consume(raw):
+        nonlocal usage, last, done
+        if raw == "[DONE]":
+            done = True
+            return
+        item = json.loads(raw)
+        if item.get("error"):
+            raise ValueError("Model stream returned an error.")
+        if native:
+            text = item.get("message", {}).get("content")
+            last = item
+            done = done or item.get("done") is True
+        else:
+            choice = (item.get("choices") or [{}])[0]
+            text = choice.get("delta", {}).get("content")
+            usage = item.get("usage") or usage
+            done = done or bool(choice.get("finish_reason"))
+        if isinstance(text, str) and text:
+            answer.append(text)
+            on_delta(text)
+    while True:
+        if cancelled is not None and cancelled.is_set():
+            raise ConnectionAbortedError("Request interrupted")
+        line = response.readline(MAX_DOWNLOAD + 1)
+        if not line:
+            break
+        total += len(line)
+        if total > MAX_DOWNLOAD:
+            raise ValueError("Model response exceeds size limit.")
+        value = line.decode("utf-8").rstrip("\r\n")
+        if native:
+            if value.strip(): consume(value)
+            if done: break
+        elif value.startswith("data:"):
+            fields.append(value[5:].lstrip(" "))
+        elif not value and fields:
+            packet = "\n".join(fields)
+            consume(packet); fields.clear()
+            if packet == "[DONE]": break
+    if fields: consume("\n".join(fields))
+    if not done: raise ValueError("Model stream ended before completion.")
+    text = "".join(answer)
+    return {**last, "message":{"content":text}} if native else {"choices":[{"message":{"content":text}}],"usage":usage}
+
+def compatible(data, action, cancelled=None, on_delta=None):
     """BYO OpenAI-compatible endpoint; never persist endpoint keys or data."""
     base = str(data.get("baseUrl", "")).rstrip("/")
     u = urlsplit(base)
@@ -388,15 +438,17 @@ def compatible(data, action, cancelled=None):
         raise ValueError("Invalid chat request.")
     if any(not isinstance(m, dict) or m.get("role") not in {"system","user","assistant"} or not isinstance(m.get("content"), str) or len(m["content"]) > 40000 for m in messages):
         raise ValueError("Invalid chat messages.")
+    streaming = data.get("stream") is True and on_delta is not None
+    stream_args = {"stream_handler":lambda response: read_model_stream(response, False, on_delta, cancelled)} if streaming else {}
     raw, _ = fetch_bytes(base + "/chat/completions", headers=headers, method="POST", local=local, timeout=120, cancelled=cancelled,
-                         payload=json.dumps({"model": model, "messages": messages, "stream": False}).encode())
-    result = json.loads(raw)
+                         payload=json.dumps({"model": model, "messages": messages, "stream": streaming}).encode(), **stream_args)
+    result = raw if isinstance(raw, dict) else json.loads(raw)
     return {"answer": result["choices"][0]["message"]["content"], "model": model, "usage": {
         "inputTokens": result.get("usage", {}).get("prompt_tokens"), "outputTokens": result.get("usage", {}).get("completion_tokens"),
         "costUsd": 0 if local else None}}
 
 
-def ollama_native(data, action, cancelled=None):
+def ollama_native(data, action, cancelled=None, on_delta=None):
     """Only fixed Ollama routes on the user's loopback device; no arbitrary proxy."""
     base = str(data.get("baseUrl", "http://127.0.0.1:11434")).rstrip("/")
     u = urlsplit(base)
@@ -426,10 +478,12 @@ def ollama_native(data, action, cancelled=None):
         raise ValueError("Invalid Ollama chat request.")
     if any(not isinstance(m, dict) or m.get("role") not in {"system", "user", "assistant"} or not isinstance(m.get("content"), str) or len(m["content"]) > 40000 for m in messages):
         raise ValueError("Invalid chat messages.")
+    streaming = data.get("stream") is True and on_delta is not None
+    stream_args = {"stream_handler":lambda response: read_model_stream(response, True, on_delta, cancelled)} if streaming else {}
     raw, _ = fetch_bytes(base + "/api/chat", local=True, method="POST", timeout=240, cancelled=cancelled,
-        headers={"Content-Type": "application/json"}, payload=json.dumps({"model": model, "messages": messages, "stream": False}).encode())
+        headers={"Content-Type": "application/json"}, payload=json.dumps({"model": model, "messages": messages, "stream": streaming}).encode(), **stream_args)
     if cancelled is not None and cancelled.is_set(): raise ConnectionAbortedError("Request interrupted")
-    result = json.loads(raw)
+    result = raw if isinstance(raw, dict) else json.loads(raw)
     # This is the loaded model's actual runtime context, not an assumed model limit.
     try:
         normalize = lambda name: name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"

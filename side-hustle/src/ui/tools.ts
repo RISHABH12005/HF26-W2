@@ -1,9 +1,10 @@
+import {consumeChatResponse} from "./stream-response.ts";
 export type Source = { id: string; label: string; text: string; kind: "file" | "website" | "github"; truncated: boolean };
 export const BRIDGE_URL = "http://127.0.0.1:8765";
 const STOP = new Set(["what","does","with","this","that","about","from","have","your","which","give","tell","explain","please","could","would","should","summarize","summary"]);
 const terms = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu) || [])].filter(w => !STOP.has(w));
 
-export async function bridgeRequest(route: "health" | "extract" | "models" | "chat" | "ollama/models" | "ollama/chat" | "ollama/stop" | "transcribe" | "speak", token: string, body: object, fetcher = fetch, signal?:AbortSignal) {
+export async function bridgeRequest(route: "health" | "extract" | "models" | "chat" | "ollama/models" | "ollama/chat" | "ollama/stop" | "transcribe" | "speak", token: string, body: object, fetcher = fetch, signal?:AbortSignal,onDelta?:(text:string)=>void) {
   if (!token.trim()) throw new Error("Start the local companion and paste its session token in Settings or Tools.");
   const timeout=AbortSignal.timeout(route === "health" || route === "ollama/models" ? 12000 : route === "ollama/chat" ? 255000 : route==="ollama/stop"?20000:150000);
   const options: RequestInit & { targetAddressSpace: "loopback" } = {
@@ -14,7 +15,7 @@ export async function bridgeRequest(route: "health" | "extract" | "models" | "ch
   let response: Response;
   try { response = await fetcher(BRIDGE_URL + "/" + route, options); }
   catch { signal?.throwIfAborted(); throw new Error("Local companion unreachable. Keep it running and allow this site's local-network permission."); }
-  const data = await response.json();
+  const data = onDelta?await consumeChatResponse(response,options.signal!,onDelta):await response.json();
   if (!response.ok) throw new Error(data.error || "Local companion request failed.");
   return data;
 }

@@ -1,3 +1,4 @@
+import {consumeDirectStream} from "./stream-response.ts";
 import { type ProviderName, type ModelOption, providerNames, validNumber } from "./providers.ts";
 
 export function resolveApiProvider(name:string):Exclude<ProviderName,"ollama"> {
@@ -95,7 +96,7 @@ export function providerUsageScope(kind:ProviderName,label:string,url:string){
   return "custom/"+encodeURIComponent(label.trim().toLowerCase())+"/"+encodeURIComponent(normalized);
 }
 type ChatMessage={role:string;content:string};
-async function request(baseUrl:string,apiKey:string,route:"/models"|"/chat/completions",body:object|undefined,fetcher:typeof fetch,signal?:AbortSignal){
+async function request(baseUrl:string,apiKey:string,route:"/models"|"/chat/completions",body:object|undefined,fetcher:typeof fetch,signal?:AbortSignal,onDelta?:(text:string)=>void){
   const {base,loopback}=compatibleEndpoint(baseUrl);
   if(apiKey.length>4096||/[\r\n]/.test(apiKey))throw Error("Invalid API key.");
   if(!loopback&&!apiKey.trim())throw Error("Enter your API key for this provider.");
@@ -109,6 +110,7 @@ async function request(baseUrl:string,apiKey:string,route:"/models"|"/chat/compl
   try{response=await fetcher(base+route,options);}
   catch{signal?.throwIfAborted();throw Error("Could not reach this API directly. Check the base URL and browser CORS/local-network permissions, or use the local companion.");}
   if(!response.ok)throw Error("Provider returned HTTP "+response.status+". Check your endpoint, API key and account access.");
+  if(onDelta)return consumeDirectStream(response,options.signal||undefined,"compatible",onDelta);
   try{return await response.json();}catch{throw Error("The endpoint did not return OpenAI-compatible JSON.");}
 }
 export async function customModels(base:string,key:string,fetcher=fetch):Promise<ModelOption[]>{
@@ -123,8 +125,8 @@ export async function customModels(base:string,key:string,fetcher=fetch):Promise
   });
   return [...new Map(models.map(model=>[model.id,model])).values()].slice(0,1000);
 }
-export async function customChat(base:string,key:string,model:string,messages:ChatMessage[],fetcher=fetch,signal?:AbortSignal){
-  const data=await request(base,key,"/chat/completions",{model,messages,stream:false},fetcher,signal);
+export async function customChat(base:string,key:string,model:string,messages:ChatMessage[],fetcher=fetch,signal?:AbortSignal,onDelta?:(text:string)=>void){
+  const data=await request(base,key,"/chat/completions",{model,messages,stream:!!onDelta},fetcher,signal,onDelta);
   const answer=data?.choices?.[0]?.message?.content;
   if(typeof answer!=="string")throw Error("The endpoint did not return a text chat completion.");
   return {answer,model,usage:{inputTokens:validNumber(data.usage?.prompt_tokens)?data.usage.prompt_tokens:null,outputTokens:validNumber(data.usage?.completion_tokens)?data.usage.completion_tokens:null,costUsd:null}};

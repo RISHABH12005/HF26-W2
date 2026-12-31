@@ -313,16 +313,16 @@ test("remembered connection survives lock and reload only in the encrypted envel
 });
 
 test("speech language and explicit consent are authenticated encrypted settings, never default to online",async()=>{
-  const d=data();d.settings.voiceLang="en-IN";d.settings.onlineSpeech=true;
+  const d=data();d.settings.voiceLang="en-IN";d.settings.onlineSpeech=true;d.settings.streaming=false;
   const folder=new Dir(),store=new DeviceStore(folder,true);
   await store.load();await store.enableEncryption(d,"Synthetic speech preference password");
   const raw=await (await(await folder.getFileHandle("side-hustle-data.json")).getFile()).text();
-  assert.doesNotMatch(raw,/onlineSpeech|en-IN/);
+  assert.doesNotMatch(raw,/onlineSpeech|en-IN|streaming/);
   const decoded=await(new DeviceStore(folder,true)).load("Synthetic speech preference password",true);
-  assert.equal(decoded.settings.onlineSpeech,true);assert.equal(decoded.settings.voiceLang,"en-IN");
-  const invalid=data();invalid.settings.onlineSpeech="yes";invalid.settings.voiceLang="unexpected";
+  assert.equal(decoded.settings.onlineSpeech,true);assert.equal(decoded.settings.voiceLang,"en-IN");assert.equal(decoded.settings.streaming,false);
+  const invalid=data();invalid.settings.onlineSpeech="yes";invalid.settings.voiceLang="unexpected";invalid.settings.streaming="false";
   assert.equal(decodeData(invalid).settings.onlineSpeech,undefined);
-  assert.equal(decodeData(invalid).settings.voiceLang,undefined);
+  assert.equal(decodeData(invalid).settings.voiceLang,undefined);assert.equal(decodeData(invalid).settings.streaming,undefined);
 });
 
 test("missing encrypted JSON can be recreated only after explicit empty preparation and password; restoration race is preserved",async()=>{

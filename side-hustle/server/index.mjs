@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
 import { LOCAL_DEVICE, localDevice } from "./local-device.mjs";
+import { consumeProvider } from "./streaming.mjs";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -230,7 +231,7 @@ app.post("/api/speech/transcribe",async(req,res)=>{
 // Workspace files are owned by the selected device folder, never the shared server.
 app.all(["/api/files","/api/folders"], (_req,res)=>res.status(410).json({error:"Workspace storage is local. Choose a folder in Settings."}));
 app.post("/api/chat", async (req,res) => {
-  const {message,sessionId,fileContext,model,provider,history:clientHistory,voice} = req.body || {};
+  const {message,sessionId,fileContext,model,provider,history:clientHistory,voice,stream} = req.body || {};
   if(typeof message!=="string" || !message.trim()) return res.status(400).json({error:"message is required"});
   if(message.length>20000) return res.status(400).json({error:"Message too long"});
   if(clientHistory!==undefined && (!Array.isArray(clientHistory) || clientHistory.length>24
@@ -252,6 +253,34 @@ app.post("/api/chat", async (req,res) => {
   res.once("close",close);
   const signal=AbortSignal.any([cancelled.signal,AbortSignal.timeout(60000)]);
   try {
+    if(stream===true){
+      const messages=[{role:"system",content:system},...history.slice(-12),{role:"user",content:message.trim()}];
+      let endpoint,headers={"content-type":"application/json"},body;
+      if(selectedProvider==="openai"||selectedProvider==="openrouter"){
+        endpoint=selectedProvider==="openai"?"https://api.openai.com/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
+        headers.Authorization="Bearer "+apiKey;
+        body={model:selectedModel,messages,stream:true,...(selectedProvider==="openai"?{stream_options:{include_usage:true}}:{usage:{include:true}})};
+      }else if(selectedProvider==="ollama-cloud"){
+        endpoint="https://ollama.com/api/chat";headers.Authorization="Bearer "+apiKey;body={model:selectedModel,messages,stream:true};
+      }else if(selectedProvider==="anthropic"){
+        endpoint="https://api.anthropic.com/v1/messages";headers["x-api-key"]=apiKey;headers["anthropic-version"]="2023-06-01";
+        body={model:selectedModel,max_tokens:4096,system,messages:messages.slice(1),stream:true};
+      }else{
+        endpoint=`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(selectedModel)}:streamGenerateContent?alt=sse`;
+        headers["x-goog-api-key"]=apiKey;
+        body={systemInstruction:{parts:[{text:system}]},contents:messages.slice(1).map(item=>({role:item.role==="assistant"?"model":"user",parts:[{text:item.content}]}))};
+      }
+      const upstream=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(body),signal,redirect:"error",cache:"no-store"});
+      if(!upstream.ok)return res.status(safeProviderStatus(upstream.status)).json({error:"The AI provider rejected streaming. Check selected model, key and quota."});
+      res.set({"Content-Type":"application/x-ndjson; charset=utf-8","Cache-Control":"no-store, no-transform","X-Accel-Buffering":"no"});res.flushHeaders();
+      const emit=event=>{signal.throwIfAborted();if(!res.destroyed)res.write(JSON.stringify(event)+"\n");};
+      const result=await consumeProvider(upstream,selectedProvider,signal,text=>emit({kind:"delta",text}));
+      let quota=null;if(selectedProvider==="openrouter"){try{quota=await openRouterQuota(apiKey);}catch{}}
+      cancelled.signal.throwIfAborted();
+      const {answer,inputTokens,outputTokens,reportedCost}=result;
+      emit({kind:"done",data:{sessionId:id,answer:answer||"The model returned an empty response.",model:selectedModel,quota,usage:{inputTokens:inputTokens??null,outputTokens:outputTokens??null,costUsd:selectedProvider==="openrouter"?reportedCost??null:estimateCost(selectedProvider,selectedModel,inputTokens,outputTokens)}}});
+      return res.end();
+    }
     let answer;
     let inputTokens;
     let outputTokens;
@@ -335,6 +364,7 @@ app.post("/api/chat", async (req,res) => {
     });
   } catch(err) {
     if(cancelled.signal.aborted||res.destroyed)return;
+    if(res.headersSent){res.end(JSON.stringify({kind:"error",error:"The AI stream could not complete. Check the connection or model access."})+"\n");return;}
     if(selectedProvider==="ollama-cloud"){
       const timeout=signal.aborted||err?.name==="TimeoutError";
       const status=timeout?504:502;
