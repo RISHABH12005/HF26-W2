@@ -46,7 +46,7 @@ export function StorageSettings(p:Props){
       <small>Encryption is required. <InfoTip label="Storage setup" text="My AI cannot save chats until encryption succeeds. Deletion protection starts enabled."/></small>
     </section>}
     {!locked&&!setup&&p.encrypted&&<>
-      <section className="storage-card">
+      <section className="storage-card storage-encryption-row">
         <div className="storage-card-head"><span className={"storage-card-icon"+(p.encrypted?" secure":"")}><LockKeyhole size={20}/></span><div><strong>JSON encryption <InfoTip label="What encryption protects" text="The saved JSON protects chats, settings, extracted sources and API credentials. Original workspace files, attachments and old backups remain readable on disk. Locking clears the open session; unlock with your password."/></strong><small>{p.encrypted?"AES-256-GCM · encrypted at rest":"Protect saved chats, settings and usage with a password."}</small></div><span className={"storage-badge"+(p.encrypted?" secure":"")}>{p.encrypted?"On":"Off"}</span></div>
         <button type="button" className="storage-lock-button" disabled={p.busy||!p.ready} onClick={p.onLock}><LockKeyhole size={16}/> Lock now</button><small>Original files are not encrypted.</small>
       </section>

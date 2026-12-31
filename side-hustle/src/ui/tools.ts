@@ -3,7 +3,7 @@ export const BRIDGE_URL = "http://127.0.0.1:8765";
 const STOP = new Set(["what","does","with","this","that","about","from","have","your","which","give","tell","explain","please","could","would","should","summarize","summary"]);
 const terms = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu) || [])].filter(w => !STOP.has(w));
 
-export async function bridgeRequest(route: "health" | "extract" | "models" | "chat" | "ollama/models" | "ollama/chat" | "ollama/stop", token: string, body: object, fetcher = fetch, signal?:AbortSignal) {
+export async function bridgeRequest(route: "health" | "extract" | "models" | "chat" | "ollama/models" | "ollama/chat" | "ollama/stop" | "transcribe" | "speak", token: string, body: object, fetcher = fetch, signal?:AbortSignal) {
   if (!token.trim()) throw new Error("Start the local companion and paste its session token in Settings or Tools.");
   const timeout=AbortSignal.timeout(route === "health" || route === "ollama/models" ? 12000 : route === "ollama/chat" ? 255000 : route==="ollama/stop"?20000:150000);
   const options: RequestInit & { targetAddressSpace: "loopback" } = {
@@ -52,7 +52,7 @@ export function retrieveSources(sources: Source[], question: string, limit = 9_0
     const block = `\n[S${chunk.index + 1}] ${label} (text offset ${chunk.offset})\n${chunk.text}\n`;
     if (text.length + block.length > limit) continue;
     text += block;
-    const links = chunk.source.kind==="website" && /^(Search|Wikipedia): /.test(label)
+    const links = chunk.source.kind==="website" && /^(Search|Wikipedia|Crawl): /.test(label)
       ? chunk.source.text.split("\n").filter(line=>/^https?:\/\/[^\s]+$/i.test(line)).slice(0,5)
       : chunk.source.kind!=="file" && /^https?:/.test(chunk.source.label) ? [chunk.source.label] : [];
     labels.add([`[S${chunk.index + 1}] ${label}`,...links].join("\n"));

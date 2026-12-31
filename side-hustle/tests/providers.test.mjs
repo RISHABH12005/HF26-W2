@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { localUrl, ollamaModel, billingLabel, modelBilling, getModelBillingLabel, formatUsd, recordUsage, emptyUsage, providerUsage, readUsage, percentage } from "../src/ui/providers.ts";
+import { localUrl, ollamaModel, billingLabel, modelBilling, getModelBillingLabel, displayModelName, formatUsd, recordUsage, emptyUsage, providerUsage, readUsage, percentage } from "../src/ui/providers.ts";
 
 test("Ollama endpoint accepts only loopback origins", () => {
   assert.equal(localUrl("http://localhost:11434/"), "http://localhost:11434");
@@ -64,3 +64,5 @@ test("monthly provider usage counts six reported responses, not all providers or
  let ledger=emptyUsage();for(let i=0;i<5;i++)ledger=recordUsage(ledger,"openrouter","openrouter/free",250,900,0);ledger=recordUsage(ledger,"openrouter","openrouter/free",348,947,0);
  ledger=recordUsage(ledger,"other","unrelated",9,11,1);const usage=providerUsage(readUsage(ledger),"openrouter");assert.equal(usage.requests,6);assert.equal(usage.inputTokens,1598);assert.equal(usage.outputTokens,5447);assert.equal(usage.inputTokens+usage.outputTokens,7045);assert.equal(usage.spend,0);assert.equal(usage.missingTokens,0);assert.equal(usage.unknownRequests,0);
 });
+
+test("free label is not duplicated and applicable OpenRouter limits use the account response",()=>{assert.equal(displayModelName("Model (free)"),"Model");assert.equal(displayModelName("Free Models Router"),"Free Models Router");const model={id:"openrouter/free",label:"Free Models Router",price:{inputPerMillion:0,outputPerMillion:0},billing:"free"};assert.match(getModelBillingLabel("openrouter",model,{limit:null,remaining:null,reset:null,freeTier:true,freeDaily:{used:6,limit:50,remaining:44}}),/44\/50 daily/);assert.match(getModelBillingLabel("openrouter",model),/daily account limit not reported/);});

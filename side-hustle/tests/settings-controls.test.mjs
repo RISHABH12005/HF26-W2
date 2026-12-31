@@ -10,7 +10,7 @@ const require=createRequire(import.meta.url);
 const source=readFileSync(new URL("../src/ui/SettingsControls.tsx",import.meta.url),"utf8");
 const {code}=transformSync(source,{loader:"tsx",jsx:"automatic",format:"cjs"});
 const mod={exports:{}};
-new Function("require","module","exports",code)(require,mod,mod.exports);
+new Function("require","module","exports",code)(name=>name==="./providers"?{displayModelName:label=>label.replace(/\s*\(free\)\s*$/i, "").trim()||label}:require(name),mod,mod.exports);
 const {SettingsHeader,SettingsTabs,ProviderModeCards,SettingsModelPicker,matchingModels}=mod.exports;
 function all(node){
   if(Array.isArray(node))return node.flatMap(all);

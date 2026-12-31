@@ -23,7 +23,8 @@ export function autoPublicPayloads(text:string):PublicPayload[]{
     // browse and leave fenced code alone unless the user asks to read a link.
     const urls=[...new Set(links.map(l=>publicUrl(l).href))];
     if(urls.length>3)throw Error("Read up to three public links in one message.");
-    return urls.map(value=>({kind:new URL(value).hostname==="github.com"?"github":"website",url:value}));
+    const crawl=/\bcrawl(?:ing)?\b|क्रॉल/i.test(prose);
+    return urls.map(value=>({kind:new URL(value).hostname==="github.com"?"github":crawl?"crawl":"website",url:value}));
   }
   const explicit=/^(?:please\s+)?(?:search(?:\s+(?:the web|online|google|for|about))*|look\s+up|find\s+(?:online|on\s+the\s+web)|browse\s+(?:the\s+web|online))\b|\b(?:web search|search online|search the web|look up online|latest (?:news|version|release|update|price)|current (?:news|price|weather|exchange rate)|today'?s? (?:news|weather|price))\b|(?:इंटरनेट|वेब|ऑनलाइन|गूगल)\s*(?:पर|पे)?\s*(?:सर्च|खोज)|(?:सर्च|खोज)\s*(?:करो|करके|कीजिए)|आज\s*(?:की|का|के)?\s*(?:खबर|ख़बर|न्यूज़|मौसम)|लेटेस्ट\s*(?:वर्जन|अपडेट|न्यूज़|खबर)/i.test(text);
   const wiki=/\b(?:on|in|from)\s+wikipedia\b|^\s*(?:search\s+)?wikipedia\s*:/i.test(text);

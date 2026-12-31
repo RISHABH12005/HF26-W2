@@ -8,12 +8,30 @@ from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from tools import extract, html_text, public_ip, fetch_bytes, github, compatible, ollama_native, raster_image
+from tools import extract, html_text, public_ip, fetch_bytes, github, compatible, ollama_native, raster_image, crawl_docs
 from bridge import handler
 
 class ToolsTests(unittest.TestCase):
     def test_html(self):
         self.assertEqual(html_text("<h1>Title</h1><script>bad()</script><p>Read &amp; learn</p>"),"Title\nRead & learn")
+    def test_bounded_docs_crawl(self):
+        start="https://example.com/docs/"
+        def get(url, **kw):
+            if url.endswith("robots.txt"):
+                return b"User-agent: *\nDisallow: /docs/private\n", "text/plain"
+            if url==start:
+                return b'<h1>API docs</h1><a href="/docs/one">One</a><a href="/docs/private">Private</a><a href="https://other.com/docs">Other</a><a href="/docs/two?token=secret">Signed</a><a href="/docs/two">Two</a><a href="/docs/three">Three</a>', "text/html"
+            if url in {start+"one",start+"two"}:
+                return b'<p>Model endpoint</p>', "text/html"
+            raise AssertionError(url)
+        with patch("tools.fetch_bytes",side_effect=get) as fetch,patch("tools.time.sleep"):
+            text=crawl_docs(start)
+            self.assertIn("read 3 page(s)",text)
+            self.assertEqual(fetch.call_count,4)
+            self.assertNotIn("token=secret",text)
+        with patch("tools.fetch_bytes",return_value=(b"User-agent: *\nDisallow: /docs/", "text/plain")):
+            with self.assertRaisesRegex(ValueError,"disallow"):
+                crawl_docs(start)
     def test_ip(self):
         for val in ("127.0.0.1","169.254.169.254","10.0.0.1","::1","100.64.0.1","224.0.0.1","192.168.1.1"):
             self.assertFalse(public_ip(val), val)
@@ -153,6 +171,22 @@ class ToolsTests(unittest.TestCase):
                 self.assertEqual(response.headers["Access-Control-Allow-Origin"],"https://example.com")
         finally:
             server.shutdown(); server.server_close(); thread.join()
+    def test_speech_routes_require_exact_origin_and_token(self):
+        server=ThreadingHTTPServer(("127.0.0.1",0),handler({"https://example.com"},"secret"))
+        thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        try:
+            def request(path, origin, token):
+                return urlopen(Request(f"http://127.0.0.1:{server.server_port}/{path}",data=b"{}",headers={"Host":"127.0.0.1:8765","Origin":origin,"Authorization":"Bearer "+token,"Content-Type":"application/json"}),timeout=5)
+            with patch("bridge.transcribe",return_value={"text":"नमस्ते","language":"hi","engine":"local-whisper"}) as fn:
+                with self.assertRaises(HTTPError) as r: request("transcribe","https://evil.example","secret")
+                self.assertEqual(r.exception.code,403)
+                with self.assertRaises(HTTPError) as r: request("transcribe","https://example.com","other")
+                self.assertEqual(r.exception.code,403);fn.assert_not_called()
+                with request("transcribe","https://example.com","secret") as res: self.assertEqual(json.load(res)["language"],"hi")
+            with patch("bridge.synthesize",return_value={"engine":"local-piper","audio":"QA","mime":"audio/wav"}):
+                with request("speak","https://example.com","secret") as res: self.assertEqual(json.load(res)["engine"],"local-piper")
+        finally:
+            server.shutdown();server.server_close();thread.join()
 if __name__ == "__main__":
     unittest.main()
 

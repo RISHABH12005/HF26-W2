@@ -1,5 +1,6 @@
-import { Activity, Check, Info, ChevronDown, ChevronRight, Cloud, Cpu, FolderOpen, Search, Settings2, X, ShieldCheck, Pencil, Trash2 } from "lucide-react";
+import { Activity, Check, Info, RefreshCw, ChevronDown, ChevronRight, Cloud, Cpu, FolderOpen, Search, Settings2, X, ShieldCheck, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {createPortal} from "react-dom";
 
 export type SettingsTab="connection"|"storage"|"usage";
 const tabs = [
@@ -30,6 +31,7 @@ export function ProviderModeCards({local,busy,onLocal,onCloud}:{local:boolean;bu
 }
 
 type ModelChoice={id:string;label:string};
+import {displayModelName} from "./providers";
 export function matchingModels(models:readonly ModelChoice[],query:string,selected:string){
   const term=query.trim().toLowerCase();
   const matches=models.filter(item=>!term||item.label.toLowerCase().includes(term)||item.id.toLowerCase().includes(term));
@@ -41,7 +43,7 @@ export function SavedConnectionCard({label,model,busy,connected,onReplace,onDele
   return <section className="saved-connection" aria-label="Saved API"><div className="saved-connection-top"><span className="saved-connection-icon"><ShieldCheck size={20}/></span><div><strong>{label}</strong><small>{connected?"Connected · encrypted":"Saved · encrypted"}</small></div></div>{model&&!connected&&<p className="saved-connection-model" title={model}>{model}</p>}<div className="saved-connection-actions"><button type="button" disabled={busy} onClick={onReplace}><Pencil size={15}/> Replace</button><button type="button" disabled={busy} onClick={onDelete}><Trash2 size={15}/> Delete</button></div></section>;
 }
 
-export function SettingsModelPicker({models,model,busy,onChange}:{models:readonly ModelChoice[];model:string;busy:boolean;onChange:(id:string)=>void}){
+export function SettingsModelPicker({models,model,busy,onChange,onRefresh}:{models:readonly ModelChoice[];model:string;busy:boolean;onChange:(id:string)=>void;onRefresh?:()=>void}){
   const [query,setQuery]=useState("");const [open,setOpen]=useState(false);const [active,setActive]=useState(0);
   const id=useId(),input=useRef<HTMLInputElement>(null),list=useRef<HTMLDivElement>(null);
   const {matches}=matchingModels(models,query,model);
@@ -57,15 +59,20 @@ export function SettingsModelPicker({models,model,busy,onChange}:{models:readonl
     if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();if(!open){show();return;}const step=event.key==="ArrowDown"?1:-1;setActive(Math.max(0,Math.min(matches.length-1,index+step)));return;}
     if(event.key==="Enter"&&open){event.preventDefault();if(matches[index])choose(matches[index]);}
   }
-  return <section className="detected-models" aria-label="Detected models"><div className="detected-models-heading"><strong>Detected models</strong><span>{models.length} available</span></div>
+  return <section className="detected-models" aria-label="Detected models"><div className="detected-models-heading"><strong>Detected models <small>{models.length}</small></strong>{onRefresh&&<button type="button" className="model-refresh" aria-label="Refresh models" title="Refresh models" disabled={busy} onClick={onRefresh}><RefreshCw size={15} className={busy?"term-spin":undefined}/> Refresh</button>}</div>
     <div className="model-combobox" onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))close();}}>
-      <div className="model-combobox-field"><Search size={16} aria-hidden="true"/><input ref={input} role="combobox" aria-label="Choose or search model" aria-autocomplete="list" aria-expanded={open} aria-controls={id} aria-activedescendant={open&&matches.length?`${id}-${index}`:undefined} autoComplete="off" disabled={busy} value={open?query:selected?.label||""} placeholder={open?"Search models…":"Choose a model"} onFocus={show} onClick={show} onChange={event=>{setOpen(true);setQuery(event.target.value);setActive(0);}} onKeyDown={navigate}/><button type="button" aria-label={open?"Close model list":"Open model list"} tabIndex={-1} disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>{if(open)close();else{show();input.current?.focus();}}}><ChevronDown size={17}/></button></div>
-      {open&&<div className="model-combobox-list" id={id} ref={list} role="listbox" aria-label="Available models">{matches.map((item,i)=><div key={item.id} id={`${id}-${i}`} role="option" aria-selected={item.id===model} className={i===index?"active":undefined} title={item.id} onMouseEnter={()=>setActive(i)} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}><span>{item.label}</span>{item.id===model&&<Check size={15}/>}</div>)}{!matches.length&&<p role="status">No matching models.</p>}</div>}
+      <div className="model-combobox-field"><Search size={16} aria-hidden="true"/><input ref={input} role="combobox" aria-label="Choose or search model" aria-autocomplete="list" aria-expanded={open} aria-controls={id} aria-activedescendant={open&&matches.length?`${id}-${index}`:undefined} autoComplete="off" disabled={busy} value={open?query:selected?displayModelName(selected.label):""} placeholder={open?"Search models…":"Choose a model"} onFocus={show} onClick={show} onChange={event=>{setOpen(true);setQuery(event.target.value);setActive(0);}} onKeyDown={navigate}/><button type="button" aria-label={open?"Close model list":"Open model list"} tabIndex={-1} disabled={busy} onMouseDown={event=>event.preventDefault()} onClick={()=>{if(open)close();else{show();input.current?.focus();}}}><ChevronDown size={17}/></button></div>
+      {open&&<div className="model-combobox-list" id={id} ref={list} role="listbox" aria-label="Available models">{matches.map((item,i)=><div key={item.id} id={`${id}-${i}`} role="option" aria-selected={item.id===model} className={i===index?"active":undefined} title={item.id} onMouseEnter={()=>setActive(i)} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}><span>{displayModelName(item.label)}</span>{item.id===model&&<Check size={15}/>}</div>)}{!matches.length&&<p role="status">No matching models.</p>}</div>}
     </div>
   </section>;
 }
 
-export function InfoTip({label,text}:{label:string;text:string}){
-  const [open,setOpen]=useState(false),id=useId();
-  return <span className={"info-tip"+(open?" open":"")} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setOpen(false);}}><button type="button" aria-label={label} aria-describedby={id} onClick={()=>setOpen(v=>!v)} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setOpen(false);event.currentTarget.blur();}}}><Info size={14}/></button><span role="tooltip" id={id}>{text}</span></span>;
+export function InfoTip({label,text,children}:{label:string;text:string;children?:React.ReactNode}){
+  const [open,setOpen]=useState(false),[pos,setPos]=useState({left:8,top:8,above:false,width:230});
+  const ref=useRef<HTMLButtonElement>(null),id=useId(),pinned=useRef(false);
+  function place(){const el=ref.current;if(!el)return;const rect=el.getBoundingClientRect(),width=Math.min(240,window.innerWidth-16),above=rect.bottom>window.innerHeight/2;setPos({left:Math.max(8,Math.min(rect.left,window.innerWidth-width-8)),top:above?rect.top-6:rect.bottom+6,above,width});}
+  function show(){place();setOpen(true);}
+  function hide(){pinned.current=false;setOpen(false);}
+  useEffect(()=>{if(!open)return;window.addEventListener("resize",place);window.addEventListener("scroll",place,true);return()=>{window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);};},[open]);
+  return <span className="info-tip"><button ref={ref} type="button" className={children?"billing-info-button":undefined} aria-label={label} aria-describedby={open?id:undefined} onMouseEnter={show} onMouseLeave={()=>{if(!pinned.current&&document.activeElement!==ref.current)setOpen(false);}} onFocus={show} onBlur={hide} onClick={()=>{if(pinned.current){hide();}else{pinned.current=true;show();}}} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();hide();event.currentTarget.blur();}}}>{children||<Info size={14}/>}</button>{open&&typeof document!=="undefined"&&createPortal(<span className="floating-info-tip" role="tooltip" id={id} style={{left:pos.left,top:pos.top,width:pos.width,transform:pos.above?"translateY(-100%)":undefined}}>{text}</span>,document.body)}</span>;
 }

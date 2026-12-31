@@ -16,6 +16,7 @@ test("automatically route on Send for public links and explicit search, not norm
   assert.deepEqual(autoPublicPayloads("इंटरनेट पर खोज करो"),[{kind:"search",query:"इंटरनेट पर खोज करो"}]);
   assert.deepEqual(autoPublicPayloads("Search for robotics on Wikipedia"),[{kind:"wikipedia",query:"Search for robotics on Wikipedia"}]);
   assert.deepEqual(autoPublicPayloads("Don't read https://example.com"),[]);
+  assert.deepEqual(autoPublicPayloads("Crawl API docs https://example.com/docs/"),[{kind:"crawl",url:"https://example.com/docs/"}]);
 });
 test("no secret query, private URL, or unbounded public link inputs",()=>{
   for(const text of ["https://name:pass@example.com", "https://example.com?token=abc", "http://localhost:1234", "https://localhost/", "https://example.com:3333", "Search online password=abc", "https://a.com https://b.com https://c.com https://d.com"]){
@@ -60,4 +61,20 @@ test("playback prefers local exact voices and never uses an online voice without
  assert.equal(playbackVoice([english,indian],"en-IN"),indian);
  assert.equal(playbackVoice([english],"en-IN"),english);
  assert.deepEqual(availablePlaybackLanguages([remote,english],"hi-IN"),["en-IN"]);
+});
+
+import {detectedPlaybackLanguage} from "../src/ui/speech-input.ts";
+import {readFileSync} from "node:fs";
+test("auto speech preserves Hindi, English, Hinglish and detected language instead of forcing English",()=>{
+ assert.equal(detectedPlaybackLanguage("नमस्ते, how can I help?","en"),"hi-IN");
+ assert.equal(detectedPlaybackLanguage("Aap kaise hain?","hi"),"hi-IN");
+ assert.equal(detectedPlaybackLanguage("Hello","en"),"en-IN");
+ assert.equal(detectedPlaybackLanguage("Bonjour","fr"),"fr");
+ assert.equal(detectedPlaybackLanguage("Hola",undefined,"es-ES"),"es-ES");
+ const app=readFileSync(new URL("../src/ui/App.tsx",import.meta.url),"utf8");
+ assert.match(app,/Automatically respond in the language and writing style of the latest user question before source excerpts/);
+ assert.match(app,/voice\.start\(onlineSpeech,voiceLang,remote,language\)/);
+ assert.doesNotMatch(app,/onStart=\{\(language,remote\)=>\{setVoiceLang/);
+ const hook=readFileSync(new URL("../src/ui/useVoiceConversation.ts",import.meta.url),"utf8");
+ assert.match(hook,/addEventListener\?\.\("voiceschanged"/);
 });

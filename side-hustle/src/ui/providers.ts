@@ -1,8 +1,9 @@
 export type ProviderName = "ollama" | "openai" | "anthropic" | "google" | "openrouter" | "ollama-cloud" | "compatible";
-export type ModelOption = { id: string; label: string; price: { inputPerMillion: number; outputPerMillion: number } | null; requestPrice?: number; billing?: "local" | "free" | "paid" | "cloud" | "unknown" };
+export type ModelCapabilities = {inputs?:string[];outputs?:string[];nativeTools?:boolean;methods?:string[]};
+export type ModelOption = { capabilities?:ModelCapabilities; id: string; label: string; price: { inputPerMillion: number; outputPerMillion: number } | null; requestPrice?: number; billing?: "local" | "free" | "paid" | "cloud" | "unknown" };
 export type ModelUsage = { spend: number; unknownRequests: number; inputTokens: number; outputTokens: number; requests: number; missingTokens: number };
 export type UsageLedger = { month: string; models: Record<string, ModelUsage> };
-export type KeyQuota = { limit: number | null; remaining: number | null; reset: string | null; freeTier: boolean | null };
+export type KeyQuota = { limit: number | null; remaining: number | null; reset: string | null; freeTier: boolean | null; freeDaily?: {used:number;limit:number;remaining:number} };
 export const providerNames: Record<ProviderName, string> = { ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", google: "Google Gemini", openrouter: "OpenRouter", "ollama-cloud": "Ollama Cloud", compatible: "OpenAI-compatible" };
 export const monthKey = () => new Date().toISOString().slice(0, 7);
 export const emptyModelUsage = (): ModelUsage => ({ spend: 0, unknownRequests: 0, inputTokens: 0, outputTokens: 0, requests: 0, missingTokens: 0 });
@@ -19,9 +20,15 @@ export function localUrl(value: string) {
   }
   return url.origin;
 }
-export function ollamaModel(entry: { name: string; remote_host?: unknown; remote_model?: unknown }): ModelOption {
+export function ollamaModel(entry: { name: string; remote_host?: unknown; remote_model?: unknown; capabilities?:unknown }): ModelOption {
   const cloud = Boolean(entry.remote_host || entry.remote_model || /(?:^|[-:])cloud(?:$|[-:])/i.test(entry.name));
-  return { id: entry.name, label: entry.name, price: null, billing: cloud ? "cloud" : "local" };
+  const reported=Array.isArray(entry.capabilities)?entry.capabilities.filter((v):v is string=>typeof v==="string"&&/^[a-z_]{1,36}$/i.test(v)).slice(0,20):null;
+  return { id: entry.name, label: entry.name, price: null, billing: cloud ? "cloud" : "local",...(reported?{capabilities:{methods:reported,nativeTools:reported.includes("tools")}}:{}) };
+}
+export function modelCapabilitiesLabel(model:ModelOption){
+  const cap=model.capabilities;
+  const native=cap?[cap.inputs?.length?`Input: ${cap.inputs.join(", ")}`:"",cap.outputs?.length?`Output: ${cap.outputs.join(", ")}`:"",cap.nativeTools===undefined?"":`Native tool calls: ${cap.nativeTools?"reported":"not reported"}`,cap.methods?.length?`Methods: ${cap.methods.join(", ")}`:""].filter(Boolean).join(". "):"";
+  return (native||"The provider did not report detailed model capabilities.")+". Catalog information does not mean this app has implemented every modality. Chat uses text and app-level web/document excerpts for all models.";
 }
 export function modelBilling(model:ModelOption):"local"|"cloud"|"free"|"paid"|"unknown"|"zero" {
   if(model.billing==="local"||model.billing==="cloud")return model.billing;
@@ -39,8 +46,16 @@ export function billingLabel(provider: ProviderName, model: ModelOption) {
   if(validNumber(model.requestPrice)&&model.requestPrice>0&&(!model.price||(model.price.inputPerMillion===0&&model.price.outputPerMillion===0)))return "Request fee";
   return billing==="local"?"Local":billing==="cloud"?"Account limits":billing==="free"?"Free":billing==="zero"?"Zero token rate":billing==="paid"?(provider==="google"?"Paid rate / free tier may apply":"Paid rate"):"Pricing unknown";
 }
-export function getModelBillingLabel(provider: ProviderName, model: ModelOption) {
+export function displayModelName(label:string){return label.replace(/\s*\(free\)\s*$/i,"").trim()||label;}
+export function getModelBillingLabel(provider: ProviderName, model: ModelOption,quota?:KeyQuota|null) {
   const label=billingLabel(provider,model),price=model.price;
+  if(modelBilling(model)==="free"){
+    if(provider==="openrouter"&&(model.id.endsWith(":free")||model.id==="openrouter/free")){
+      const daily=quota?.freeDaily;
+      return daily?`Free · OpenRouter free-model policy: 20 requests/min; ${daily.remaining}/${daily.limit} daily requests remaining (UTC; account-wide, exemptions may apply).`:`Free · OpenRouter free-model policy: 20 requests/min; daily account limit not reported.`;
+    }
+    return "Free · provider rate limit not reported.";
+  }
   return label+(price?` · $${price.inputPerMillion} input / $${price.outputPerMillion} output per 1M tokens`:"")+(validNumber(model.requestPrice)&&model.requestPrice>0?` · $${model.requestPrice} per request`:"");
 }
 export function readUsage(value: unknown): UsageLedger {

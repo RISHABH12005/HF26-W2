@@ -106,3 +106,8 @@ test("simple Mermaid flowcharts render as bounded local SVG, unsupported syntax 
   assert.match(fallback,/copyable source/);
   assert.doesNotMatch(fallback,/aria-label="Flowchart"/);
 });
+
+test("code reply has download, explicit JavaScript run and no automatic runner iframe",()=>{
+ const html=renderToStaticMarkup(createElement(MessageCard,{message:{role:"assistant",content:"```javascript\nconsole.log(2+3)\n```\n\n```python\nprint(5)\n```"},onCopy:copy}));
+ assert.equal((html.match(/aria-label="Download code"/g)||[]).length,2);assert.equal((html.match(/aria-label="Run JavaScript"/g)||[]).length,1);assert.doesNotMatch(html,/<iframe/);const src=readFileSync(new URL("../src/ui/CodeRun.tsx",import.meta.url),"utf8");assert.match(src,/sandbox="allow-scripts"/);assert.doesNotMatch(src,/allow-same-origin/);assert.match(src,/connect-src 'none'/);assert.match(src,/worker\?\.terminate\(\)/);assert.match(src,/event\.origin!=="null"/);
+});

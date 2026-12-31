@@ -1,7 +1,7 @@
 import {bridgeRequest, type Source} from "./tools.ts";
 import type { WebMode } from "./attachments.ts";
 
-export type PublicPayload = {kind:"search"|"wikipedia";query:string}|{kind:"github"|"website";url:string};
+export type PublicPayload = {kind:"search"|"wikipedia";query:string}|{kind:"github"|"website"|"crawl";url:string};
 type SourceData = Omit<Source,"id">;
 const MAX_RESPONSE=2_000_000;
 const MAX_TEXT=60_000;
@@ -50,7 +50,7 @@ function data(kind:Source["kind"],label:string,text:string):SourceData {
  * General website reads and web search still use the bounded local companion.
  */
 export function companionRequired(payload:PublicPayload){
-  return payload.kind==="search"||payload.kind==="website";
+  return payload.kind==="search"||payload.kind==="website"||payload.kind==="crawl";
 }
 export async function readPublicSource(payload:PublicPayload,token:string,signal?:AbortSignal,fetcher:typeof fetch=fetch):Promise<SourceData>{
   if(companionRequired(payload))return bridgeRequest("extract",token,payload,fetcher,signal);

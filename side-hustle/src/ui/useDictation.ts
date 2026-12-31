@@ -1,7 +1,9 @@
 import {useEffect,useRef,useState} from "react";
+import type {CloudSpeechConfig} from "./cloud-speech";
+import {localRecognition} from "./local-speech";
 import {engine,recognitionNeedsConsent,speechError,speechText,type SpeechInput} from "./speech-input";
 
-export function useDictation(enabled:boolean, lang:string, online:boolean, read:()=>string, write:(text:string)=>void, notify:(text:string)=>void, consent:()=>void){
+export function useDictation(enabled:boolean, lang:string, online:boolean, read:()=>string, write:(text:string)=>void, notify:(text:string)=>void, consent:()=>void,bridgeToken="",cloudSpeech?:CloudSpeechConfig){
   const active=useRef<SpeechInput|null>(null);
   const [listening,setListening]=useState(false);
   function stop(){
@@ -18,13 +20,13 @@ export function useDictation(enabled:boolean, lang:string, online:boolean, read:
   },[enabled]);
   function start(allowOnline=online, language=lang){
     if(active.current||!enabled)return;
-    const EngineClass=engine();
+    if(language==="cloud-auto"&&!cloudSpeech)return notify(speechError("cloud-auto-consent"));
+    const EngineClass=language==="cloud-auto"?localRecognition("",cloudSpeech):language==="auto"?localRecognition(bridgeToken):engine();
     if(!EngineClass)return notify("This browser does not provide speech recognition. Focus the composer and use your device's voice typing (Windows: Win+H), or use a supported browser.");
     try{
       const rec=new EngineClass();
       if(recognitionNeedsConsent(rec,allowOnline))return consent();
-      if(!allowOnline)rec.processLocally=true;
-      else if("processLocally" in rec)rec.processLocally=false;
+      if(language!=="auto"&&language!=="cloud-auto"){if(!allowOnline)rec.processLocally=true;else if("processLocally" in rec)rec.processLocally=false;}
       rec.lang=language;
       rec.interimResults=true;
       const before=read();
@@ -45,6 +47,6 @@ export function useDictation(enabled:boolean, lang:string, online:boolean, read:
       rec.start();
     }catch{stop();notify("Cannot start dictation. Check microphone permission; you can also use Windows voice typing (Win+H).");}
   }
-  function toggle(){if(active.current)stop();else start();}
+  function toggle(){if(active.current){if((active.current.lang==="auto"||active.current.lang==="cloud-auto")&&active.current.stop)active.current.stop();else stop();}else start();}
   return {listening,stop,toggle,start};
 }

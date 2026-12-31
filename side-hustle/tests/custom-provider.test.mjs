@@ -103,3 +103,10 @@ test("Ollama Cloud is detected by name and official API URL, never by look-alike
   assert.equal(destinationFromInput("https://ollama.com.evil.test/v1").kind,"compatible");
   assert.equal(destinationFromInput("http://localhost:11434/v1").kind,"compatible");
 });
+
+test("documented provider presets bind only explicit names to exact destinations",()=>{
+ for(const [name,url] of [["DeepSeek","https://api.deepseek.com"],["Groq","https://api.groq.com/openai/v1"],["Mistral","https://api.mistral.ai/v1"],["Together AI","https://api.together.ai/v1"],["LM Studio","http://localhost:1234/v1"]]){
+  const d=destinationFromInput(name);assert.equal(d.base,url);assert.equal(d.kind,"compatible");assert.equal(d.label,name);assert.equal(destinationFromInput(url).label,name);
+ }
+ assert.equal(detectKeyDestination("gsk_unknown"),null);
+});

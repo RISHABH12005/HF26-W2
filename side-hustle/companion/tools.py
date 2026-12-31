@@ -9,8 +9,10 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, quote, urlencode
+from urllib.parse import urlsplit, urljoin, quote, urlencode
+from urllib.robotparser import RobotFileParser
 
 MAX_TEXT = 120_000
 MAX_DOWNLOAD = 2_000_000
@@ -107,6 +109,83 @@ def website(url):
     if content_type.startswith("text/") or "json" in content_type:
         return raw.decode("utf-8", errors="replace")
     raise ValueError("This URL is not an HTML or text page. Download PDF/images and attach them instead.")
+
+class DocLinks(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+    def handle_starttag(self, tag, attrs):
+        if tag == "a" and len(self.links) < 100:
+            attributes = dict(attrs)
+            if "nofollow" not in (attributes.get("rel") or "").lower().split() and attributes.get("href"):
+                self.links.append(attributes["href"][:2048])
+
+
+def crawl_docs(start):
+    """Explicit, bounded same-origin public documentation crawl (max 3 pages).
+    No cookies, credentials, redirect following, Javascript, external hosts or queries.
+    A missing robots.txt (404) permits public reads; other failures stop the crawl.
+    """
+    site = urlsplit(start)
+    if site.scheme != "https" or not site.hostname or site.port or site.username or site.password or site.query or site.fragment:
+        raise ValueError("Crawl a public HTTPS documentation URL without a query or credentials.")
+    origin = f"https://{site.hostname}"
+    robots = RobotFileParser()
+    try:
+        raw, _ = fetch_bytes(origin + "/robots.txt", limit=256_000, timeout=8)
+        robots.parse(raw.decode("utf-8", errors="replace").splitlines())
+    except ValueError as exc:
+        if "HTTP 404;" not in str(exc):
+            raise ValueError("Could not verify the site's crawl rules; use a single public page instead.") from None
+        robots.parse([])
+    if not robots.can_fetch("SideHustle-LocalTools", start):
+        raise ValueError("The site's crawl rules disallow that page.")
+    rate = robots.request_rate("SideHustle-LocalTools")
+    rate_wait = rate.seconds / rate.requests if rate and rate.requests > 0 else 0
+    wait = max(0.5, robots.crawl_delay("SideHustle-LocalTools") or 0, rate_wait)
+    max_pages = 3 if wait <= 3 else 1
+    path = site.path.rstrip("/")
+    scope = path.rsplit("/", 1)[0] + "/" if "/" in path[1:] else (path + "/" if path else "/")
+    visited = set()
+    pending = [start]
+    texts = []
+    for _ in range(max_pages):
+        if not pending:
+            break
+        current = pending.pop(0)
+        if visited:
+            time.sleep(wait)
+        visited.add(current)
+        try:
+            raw, content = fetch_bytes(current, limit=1_000_000, timeout=12)
+            if "html" not in content and not content.startswith("text/"):
+                if not texts: raise ValueError("Not a readable documentation page.")
+                continue
+            markup = raw.decode("utf-8", errors="replace")
+            text = html_text(markup) if "html" in content else markup
+            texts.append(current + "\n" + text[:38_000])
+            if "html" in content and len(texts) < max_pages:
+                parser = DocLinks(); parser.feed(markup)
+                for href in parser.links:
+                    u = urlsplit(urljoin(current, href))
+                    if u.scheme != "https" or u.hostname != site.hostname or u.username or u.password or u.port or u.query or not u.path.startswith(scope):
+                        continue
+                    if re.search(r"(?:^|/)(?:login|logout|signup|auth|account|admin|download|checkout)(?:/|$)",u.path,re.I):
+                        continue
+                    if re.search(r"\.(?:png|jpg|gif|svg|js|css|zip|pdf|mp4|exe|woff2?)$",u.path,re.I):
+                        continue
+                    candidate = u._replace(fragment="").geturl()
+                    if len(candidate) <= 2048 and candidate not in visited and candidate not in pending and robots.can_fetch("SideHustle-LocalTools",candidate):
+                        pending.append(candidate)
+                    if len(pending) >= 20:
+                        break
+        except (ValueError, OSError):
+            if not texts:
+                raise
+    if not texts:
+        raise ValueError("No readable documentation pages.")
+    return "Bounded documentation crawl; read " + str(len(texts)) + " page(s), not the complete site.\n\n" + "\n\n".join(texts)
+
 
 def github(url):
     u = urlsplit(url)
@@ -272,10 +351,15 @@ def extract(data):
         else:
             text = document(name, raw)
         label = name
-    elif kind in {"website", "github"}:
+    elif kind in {"website", "github", "crawl"}:
         label = data.get("url")
         if not isinstance(label, str) or len(label) > 2048:
             raise ValueError("Invalid source URL.")
+        if kind == "crawl":
+            text = crawl_docs(label)
+            label = "Crawl: " + label
+            kind = "website"
+            return {"label": label, "text": text[:MAX_TEXT], "truncated": True, "kind": kind}
         text = website(label) if kind == "website" else github(label)
     else:
         raise ValueError("Unknown extraction tool.")

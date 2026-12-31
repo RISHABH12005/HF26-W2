@@ -26,10 +26,10 @@ globalThis.fetch = async (url, opts) => {
     const body=JSON.parse(opts.body);assert.equal(body.model,"gemma4:31b");assert.equal(body.stream,false);assert.equal(body.messages.at(-1).content,"hello");
     return Response.json({message:{content:"cloud reply"},prompt_eval_count:25,eval_count:13});
   }
-  if (url.endsWith("/key")) return Response.json({data:{limit:10,limit_remaining:8,limit_reset:"monthly",is_free_tier:false}});
+  if (url.endsWith("/key")) return Response.json({data:{limit:10,limit_remaining:8,limit_reset:"monthly",is_free_tier:false,free_model_daily_requests:{used:6,limit:50,remaining:44}}});
   if (url.endsWith("/models")) return Response.json({data:[
     {id:"test/free:free",name:"Free Model",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0"}},
-    {id:"test/paid",name:"Paid Model",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0.000002",completion:"0.000004"}},
+    {id:"test/paid",name:"Paid Model",architecture:{input_modalities:["text","image"],output_modalities:["text"]},supported_parameters:["tools"],pricing:{prompt:"0.000002",completion:"0.000004"}},
     {id:"test/zero",name:"Zero token rate",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0"}},
     {id:"test/request-fee",name:"Request fee",architecture:{input_modalities:["text"],output_modalities:["text"]},pricing:{prompt:"0",completion:"0",request:"0.001"}},
     {id:"test/image",architecture:{input_modalities:["text"],output_modalities:["image"]},pricing:{prompt:"0",completion:"0"}}
@@ -52,12 +52,13 @@ test("OpenRouter loads live pricing, free models and key-specific quota",async (
   assert.equal(r.headers.get("cache-control"),"no-store");
   const result=await r.json();
   assert.equal(result.models.length,4);
-  assert.deepEqual(result.models[0],{id:"test/free:free",label:"Free Model",price:{inputPerMillion:0,outputPerMillion:0},billing:"free"});
+  assert.deepEqual(result.models[0],{id:"test/free:free",label:"Free Model",price:{inputPerMillion:0,outputPerMillion:0},billing:"free",capabilities:{inputs:["text"],outputs:["text"]}});
   assert.equal(result.models.find(m=>m.id==="test/paid").price.outputPerMillion,4);
+  assert.deepEqual(result.models.find(m=>m.id==="test/paid").capabilities,{inputs:["text","image"],outputs:["text"],nativeTools:true});
   assert.equal(result.models.find(m=>m.id==="test/zero").billing,"unknown");
   assert.equal(result.models.find(m=>m.id==="test/request-fee").billing,"paid");
   assert.equal(result.models.find(m=>m.id==="test/request-fee").requestPrice,0.001);
-  assert.equal(result.quota.remaining,8);
+  assert.equal(result.quota.remaining,8);assert.deepEqual(result.quota.freeDaily,{used:6,limit:50,remaining:44});
 });
 test("OpenRouter chat accepts slash model IDs and reports usage and quota",async () => {
   const r = await post("/api/chat",{provider:"openrouter",model:"test/paid",message:"hello",history:[]});

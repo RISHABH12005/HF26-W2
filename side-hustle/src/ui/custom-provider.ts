@@ -30,6 +30,20 @@ const nativeBases:Record<NativeApiProvider,string>={
   "ollama-cloud":"https://ollama.com/api",
 };
 export type ApiDestination={kind:Exclude<ProviderName,"ollama">;label:string;base:string};
+// Explicit provider-name presets; never infer destinations from generic API keys.
+// Verified against each provider's official API documentation.
+const compatiblePresets:Record<string,{label:string;base:string}>={
+  deepseek:{label:"DeepSeek",base:"https://api.deepseek.com"},
+  groq:{label:"Groq",base:"https://api.groq.com/openai/v1"},
+  mistral:{label:"Mistral",base:"https://api.mistral.ai/v1"},
+  "together ai":{label:"Together AI",base:"https://api.together.ai/v1"},
+  together:{label:"Together AI",base:"https://api.together.ai/v1"},
+  "lm studio":{label:"LM Studio",base:"http://localhost:1234/v1"},
+  lmstudio:{label:"LM Studio",base:"http://localhost:1234/v1"},
+};
+const normalizeName=(value:string)=>value.trim().toLowerCase().replace(/\s+/g," ");
+export function isKnownProviderInput(value:string){return resolveApiProvider(value)!=="compatible"||Object.hasOwn(compatiblePresets,normalizeName(value));}
+
 export function nativeDestination(kind:ProviderName):ApiDestination|null{
   if(kind==="ollama"||kind==="compatible")return null;
   return {kind,label:providerNames[kind],base:nativeBases[kind]};
@@ -52,13 +66,15 @@ export function destinationFromInput(value:string):ApiDestination{
   const kind=resolveApiProvider(value);
   const native=nativeDestination(kind);
   if(native)return native;
+  const preset=Object.hasOwn(compatiblePresets,normalizeName(value))?compatiblePresets[normalizeName(value)]:null;if(preset)return {kind:"compatible",...preset};
   const {base,loopback}=compatibleEndpoint(value);
   if(isOllamaCloudEndpoint(base))return nativeDestination("ollama-cloud")!;
   // Match the actual origin and exact base, not a look-alike hostname or path.
   for(const key of Object.keys(nativeBases) as NativeApiProvider[]){
     if(base===nativeBases[key]||base===new URL(nativeBases[key]).origin)return nativeDestination(key)!;
   }
-  return {kind:"compatible",label:loopback?"Local API":new URL(base).hostname,base};
+  const matched=Object.values(compatiblePresets).find(item=>item.base===base);
+  return {kind:"compatible",label:matched?.label||(loopback?"Local API":new URL(base).hostname),base};
 }
 export function configuredDestination(kind:ProviderName,label:string,url:string):ApiDestination|null{
   const native=nativeDestination(kind);

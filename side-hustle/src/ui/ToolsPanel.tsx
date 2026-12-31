@@ -1,15 +1,17 @@
 import { useState } from "react";
+import {InfoTip} from "./SettingsControls";
 import "./tool-sections.css";
 import { bridgeRequest, type Source } from "./tools";
 
 // Advanced setup remains available under /tools (Alt+6), not in the + button.
 export function ToolsPanel({token,setToken,sources,setSources,vision,setVision,
-  lang,setLang,online,setOnline,close}:{
+  lang,setLang,online,setOnline,cloud,close}:{
   token:string;setToken:(value:string)=>void;sources:Source[];setSources:(value:Source[])=>void;
   vision:string;setVision:(value:string)=>void;lang:string;setLang:(v:string)=>void;
-  online:boolean;setOnline:(v:boolean)=>void;close:()=>void;
+  online:boolean;setOnline:(v:boolean)=>void;cloud?:{provider:string;model:string;allowed:boolean;setAllowed:(v:boolean)=>void;setModel:(v:string)=>void;load:()=>Promise<string[]>};close:()=>void;
 }){
   const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [speechModels,setSpeechModels]=useState<string[]>([]),[speechBusy,setSpeechBusy]=useState(false),[speechError,setSpeechError]=useState("");
   async function run(){
     setBusy(true);setError("");setConnected(false);
     try{await bridgeRequest("health",token,{});setConnected(true);}
@@ -17,10 +19,10 @@ export function ToolsPanel({token,setToken,sources,setSources,vision,setVision,
     finally{setBusy(false);}
   }
   return <div className="term-settings source-tools tool-switches">
-    <small>Tools are selected automatically when you send a question or a link. Use + to attach a file, or the folder icon / drag & drop for folders. No web request is made while typing.</small>
+    <div className="tools-note">Automatic tools <InfoTip label="About tools" text="Links and searches run on Send. Plus attaches files or folders. Image and video generation depend on a supported model; this chat does not generate them."/></div>
     <details className="tool-section">
       <summary>Local companion{connected?" · Connected":""}</summary>
-      <small>Required for DuckDuckGo, general HTTPS websites, scanned PDFs, images and sampled video frames. Wikipedia and public GitHub work directly. OCR reads text; a configured local vision model can describe frames. Attach authorized captions separately for dialogue.</small>
+      <small>Web, OCR, vision <InfoTip label="Companion capabilities" text="The local companion reads public websites, scanned PDFs, images and sampled video frames. Wikipedia and GitHub work directly. Attach captions separately for dialogue."/></small>
       <label>Ollama vision model<input placeholder="Blank for OCR" value={vision} onChange={e=>setVision(e.target.value)}/></label>
       <details className="provider-help"><summary>Start the local companion</summary>
         <p>Clone the repository and open its side-hustle folder. Install Python 3.11+, Tesseract (for images and scanned PDFs), and run:</p>
@@ -33,13 +35,15 @@ export function ToolsPanel({token,setToken,sources,setSources,vision,setVision,
     </details>
     {error&&<small role="alert">{error}</small>}
     <details className="tool-section">
-      <summary>Speech preferences</summary>
-      <label>Language<select value={lang} onChange={e=>setLang(e.target.value)}><option value="hi-IN">हिन्दी</option><option value="en-IN">English</option><option value="en-US">English (US)</option></select></label>
-      <label><input type="checkbox" checked={online} onChange={e=>setOnline(e.target.checked)}/>Allow online recognition (microphone audio may leave device)</label>
-      <small>Speech permission is controlled by your browser. Voice conversation plays the reply using an installed local device voice. If recognition is unavailable, device voice typing can insert text directly into the composer (Windows: Win+H).</small>
+      <summary>Speech</summary>
+      <label>Language<select value={lang} onChange={e=>setLang(e.target.value)}><option value="auto">Auto (local Whisper)</option><option value="cloud-auto" disabled={!cloud}>Auto (connected speech API)</option><option value="hi-IN">हिन्दी</option><option value="en-IN">English</option><option value="en-US">English (US)</option></select></label>
+      <details className="provider-help"><summary>Set up offline language detection</summary><p>Install faster-whisper in the companion Python environment. Download a multilingual model and set MYAI_WHISPER_MODEL to its local directory before starting the companion. Auto records and transcribes locally; no automatic download or cloud fallback.</p><p>Optional offline playback: install piper-tts and set MYAI_PIPER_MODEL_HI or MYAI_PIPER_MODEL_EN to a local Hindi/English .onnx model with its .onnx.json configuration. Browser voices are preferred when available.</p></details>
+      {lang==="cloud-auto"&&<div className="provider-help"><p>{cloud?"The selected speech API receives recordings through this app and may charge for every transcription. No automatic cloud fallback.":"Connect OpenAI, OpenRouter or Groq to use cloud transcription."}</p>{cloud&&<><button type="button" className="term-settings-connect" disabled={speechBusy} onClick={async()=>{setSpeechBusy(true);setSpeechError("");cloud.setAllowed(false);try{const list=await cloud.load();setSpeechModels(list);if(list.length===0)setSpeechError("No speech models reported.");}catch(e){setSpeechError(e instanceof Error?e.message:"Speech discovery failed.");}finally{setSpeechBusy(false);}}}>{speechBusy?"Checking…":"Find speech models"}</button><label>Speech model<select value={cloud.model} onChange={e=>{cloud.setModel(e.target.value);cloud.setAllowed(false);}}><option value="">Select a speech model</option>{[...new Set([cloud.model,...speechModels].filter(Boolean))].map(id=><option key={id} value={id}>{id}</option>)}</select></label><label><input type="checkbox" disabled={!cloud.model} checked={cloud.allowed} onChange={e=>cloud.setAllowed(e.target.checked)}/>Allow audio upload and potential transcription charges for this session</label></>}{speechError&&<small role="alert">{speechError}</small>}</div>}
+      {lang!=="auto"&&lang!=="cloud-auto"&&<label><input type="checkbox" checked={online} onChange={e=>setOnline(e.target.checked)}/>Allow online browser recognition (microphone audio may leave device)</label>}
+      <small>Speech engines <InfoTip label="Speech support" text="Auto detects speech with a configured local multilingual Whisper companion. Fixed languages use browser speech. If unavailable, type or use Windows voice typing (Win+H). Online audio or playback text may leave your device only with permission."/></small>
     </details>
     <details className="tool-section">
-      <summary>Sources · {sources.filter(s=>s.kind==="file").length}/6 files · {sources.filter(s=>s.kind!=="file").length} web</summary>
+      <summary>Sources{sources.length?` · ${sources.length}`:""}</summary>
       {sources.length>0&&<button type="button" onClick={()=>setSources([])}>Clear all</button>}
       {sources.map(s=><details key={s.id}>
         <summary>{s.label}{s.truncated?" · excerpts only":""}</summary>
@@ -47,7 +51,6 @@ export function ToolsPanel({token,setToken,sources,setSources,vision,setVision,
         <pre>{s.text.slice(0,4000)}</pre>
       </details>)}
     </details>
-    <small>Image and video generation are not supported by the current chat API. Text/code/diagrams and locally extracted file content can be discussed with your selected model.</small>
     <div className="term-settings-actions"><button type="button" className="term-settings-connect" onClick={close}>Done</button></div>
   </div>;
 }

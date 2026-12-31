@@ -2,6 +2,7 @@
 import argparse
 import hmac
 import json
+import os
 import secrets
 import select
 import socket
@@ -10,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from tools import extract, compatible, ollama_native
 from web_search import search_web, search_wikipedia
+from speech import speech_available, transcribe, playback_languages, synthesize
 
 MAX_BODY = 14_000_000
 
@@ -48,7 +50,7 @@ def handler(origins, token):
                 return self.reply(403, {"error": "Companion token or browser origin rejected."})
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self.reply(415, {"error": "JSON required."})
-            if self.path not in {"/health", "/extract", "/models", "/chat", "/ollama/models", "/ollama/chat", "/ollama/stop"}:
+            if self.path not in {"/health", "/extract", "/models", "/chat", "/ollama/models", "/ollama/chat", "/ollama/stop", "/transcribe", "/speak"}:
                 return self.reply(404, {"error": "Unknown tool."})
             if not slots.acquire(blocking=False):
                 return self.reply(429, {"error": "Companion busy. Try again shortly."})
@@ -79,7 +81,11 @@ def handler(origins, token):
                     watcher=threading.Thread(target=watch_disconnect,daemon=True)
                     watcher.start()
                 if self.path == "/health":
-                    result = {"ok": True}
+                    result = {"ok": True, "speechAuto": speech_available(), "speechPlayback": playback_languages()}
+                elif self.path == "/transcribe":
+                    result = transcribe(data)
+                elif self.path == "/speak":
+                    result = synthesize(data)
                 elif self.path == "/extract":
                     if data.get("kind") == "search":
                         result = search_web(data.get("query"))
@@ -109,7 +115,14 @@ def handler(origins, token):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--origin", action="append", required=True, help="Exact website origin; repeat to allow more than one.")
+    parser.add_argument("--whisper-model", help="Existing local multilingual CTranslate2 Whisper model directory (optional).")
+    parser.add_argument("--whisper-device", choices=["cpu", "cuda"], help="Optional inference device; CPU is default.")
+    parser.add_argument("--piper-hi", help="Existing local Hindi Piper ONNX voice file (optional).")
+    parser.add_argument("--piper-en", help="Existing local English Piper ONNX voice file (optional).")
     args = parser.parse_args()
+    for key, value in (("MYAI_WHISPER_MODEL", args.whisper_model),("MYAI_WHISPER_DEVICE",args.whisper_device),("MYAI_PIPER_MODEL_HI",args.piper_hi),("MYAI_PIPER_MODEL_EN",args.piper_en)):
+        if value:
+            os.environ[key] = value
     origins = set(args.origin)
     for origin in origins:
         url = urlsplit(origin)
